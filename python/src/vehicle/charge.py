@@ -85,9 +85,9 @@ def notify_is_tesla_plugged_in():
       m3_data = get_vehicle_data(M3_VIN)
 
       # check for missing data and retry
-      if m3_data['response']['charge_state']['charge_port_door_open'] is None:
+      if any(x is None for x in get_check_list(m3_data)):
         log().warning('Retry notify_is_tesla_plugged_in(), get_vehicle_data(%s) '
-                      'returned None for charge_state.charge_port_door_open: %s', M3_VIN, m3_data)
+                      'returned None for one or more elements: %s', M3_VIN, m3_data)
         time.sleep(WAIT_TIME)
         continue
 
@@ -96,9 +96,9 @@ def notify_is_tesla_plugged_in():
     while True:
       mx_data = get_vehicle_data(MX_VIN)
 
-      if mx_data['response']['charge_state']['charge_port_door_open'] is None:
+      if any(x is None for x in get_check_list(mx_data)):
         log().warning('Retry notify_is_tesla_plugged_in(), get_vehicle_data(%s) '
-                      'returned None for charge_state.charge_port_door_open: %s', MX_VIN, mx_data)
+                      'returned None for one or more elements: %s', MX_VIN, mx_data)
         time.sleep(WAIT_TIME)
         continue
 
@@ -172,7 +172,43 @@ def notify_is_tesla_plugged_in():
     check_tire_pressure(mx_data)
   except Exception as e:
     log().error('notify_is_tesla_plugged_in(): %s', e, exc_info=True)
-    
+   
+
+##
+# List of data points to check for missing data in the vehicle response. 
+#
+# author: mjhwa@yahoo.com
+##
+def get_check_list(data):
+  response = (data or {}).get('response') or {}
+  charge_state = response.get('charge_state') or {}
+  drive_state = response.get('drive_state') or {}
+  vehicle_state = response.get('vehicle_state') or {}
+
+  return [
+    response.get('vin'),
+    charge_state.get('charge_port_door_open'),
+    charge_state.get('battery_level'),
+    charge_state.get('battery_range'),
+    charge_state.get('charging_state'),
+    charge_state.get('charge_limit_soc'),
+    drive_state.get('latitude'),
+    drive_state.get('longitude'),
+    vehicle_state.get('tpms_pressure_fl'),
+    vehicle_state.get('tpms_pressure_fr'),
+    vehicle_state.get('tpms_pressure_rl'),
+    vehicle_state.get('tpms_pressure_rr'),
+    vehicle_state.get('vehicle_name'),
+  ]
+
+
+def schedule_m3_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
+  return schedule_charging(m3_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
+
+
+def schedule_mx_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
+  return schedule_charging(mx_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
+
 
 ##
 # Called by a crontab to read vehicle range and expected charge 
@@ -181,60 +217,28 @@ def notify_is_tesla_plugged_in():
 #
 # author: mjhwa@yahoo.com
 ##
-def schedule_m3_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
-  if m3_data['response']['charge_state']['charging_state'] != CHARGING_STATE_COMPLETE:
+def schedule_charging(data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time):
+  if data['response']['charge_state']['charging_state'] != CHARGING_STATE_COMPLETE:
+    vin = data['response']['vin']
+    is_m3_at_primary = is_vehicle_at_primary(m3_data)
+    is_mx_at_primary = is_vehicle_at_primary(mx_data)
     scenario = None
 
     # get calculated start time depending on location of cars
-    if is_vehicle_at_primary(m3_data) and is_vehicle_at_primary(mx_data):
-      scenario = 'm3_primary_shared_charging'
-    elif is_vehicle_at_primary(m3_data) and not is_vehicle_at_primary(mx_data):
-      scenario = 'm3_primary_full_rate'
-    elif is_vehicle_at_secondary(m3_data):
-      scenario = 'm3_secondary_full_rate'
-
-    if scenario is None:
-      return None
-
-    start_time = calculate_scheduled_charging(
-      scenario, 
-      m3_data, 
-      mx_data, 
-      m3_target_finish_time, 
-      mx_target_finish_time
-    )
-
-    total_minutes = (start_time.hour * 60) + start_time.minute
-
-    # Remove any previous charge schedule by this program, id=1.
-    remove_charge_schedule(M3_VIN, 1)
-    add_charge_schedule(
-      M3_VIN, 
-      m3_data['response']['drive_state']['latitude'], 
-      m3_data['response']['drive_state']['longitude'], 
-      total_minutes, 
-      1
-    )
-    stop_charge(M3_VIN) # for some reason charging starts sometimes after add_charge_schedule API is called
-
-    schedule_backup_charging(m3_data, start_time + timedelta(minutes = 10))
-
-    return start_time
-  else:
-    return None
-
-
-def schedule_mx_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
-  if mx_data['response']['charge_state']['charging_state'] != CHARGING_STATE_COMPLETE:
-    scenario = None
-
-    # get calculated start time depending on location of cars
-    if is_vehicle_at_primary(mx_data) and is_vehicle_at_primary(m3_data):
-      scenario = 'mx_primary_shared_charging'
-    elif is_vehicle_at_primary(mx_data) and not is_vehicle_at_primary(m3_data):
-      scenario = 'mx_primary_full_rate'
-    elif is_vehicle_at_secondary(mx_data):
-      scenario = 'mx_secondary_full_rate'
+    if vin == M3_VIN:
+      if is_m3_at_primary and is_mx_at_primary:
+        scenario = 'm3_primary_shared_rate'
+      elif is_m3_at_primary and not is_mx_at_primary:
+        scenario = 'm3_primary_full_rate'
+      elif is_vehicle_at_secondary(m3_data):
+        scenario = 'm3_secondary_full_rate'
+    elif vin == MX_VIN:
+      if is_mx_at_primary and is_m3_at_primary:
+        scenario = 'mx_primary_shared_rate'
+      elif is_mx_at_primary and not is_m3_at_primary:
+        scenario = 'mx_primary_full_rate'
+      elif is_vehicle_at_secondary(mx_data):
+        scenario = 'mx_secondary_full_rate'
 
     if scenario is None:
       return None
@@ -249,17 +253,18 @@ def schedule_mx_charging(m3_data, mx_data, m3_target_finish_time, mx_target_fini
 
     total_minutes = (start_time.hour * 60) + start_time.minute
 
-    remove_charge_schedule(MX_VIN, 1)
+    # Remove any previous charge schedule by this program, id=1
+    remove_charge_schedule(vin, 1)
     add_charge_schedule(
-      MX_VIN, 
-      mx_data['response']['drive_state']['latitude'], 
-      mx_data['response']['drive_state']['longitude'], 
+      vin, 
+      data['response']['drive_state']['latitude'], 
+      data['response']['drive_state']['longitude'], 
       total_minutes, 
       1
     )
-    stop_charge(MX_VIN)
+    stop_charge(vin) # for some reason charging starts sometimes after add_charge_schedule API is called
 
-    schedule_backup_charging(mx_data, start_time + timedelta(minutes = 10))
+    schedule_backup_charging(data, start_time + timedelta(minutes = 10))
 
     return start_time
   else:
@@ -279,18 +284,21 @@ def charge_earliest():
   while True:
     m3_data = get_vehicle_data(M3_VIN)
 
-    if m3_data['response']['charge_state']['battery_range'] is None:
-      log().warning('Retry charge_earliest(), get_vehicle_data(%s) returned None for charge_state.battery_range: %s', M3_VIN, m3_data)
+    # check for missing data and retry
+    if any(x is None for x in get_check_list(m3_data)):
+      log().warning('Retry charge_earliest(), get_vehicle_data(%s) '
+                    'returned None for one or more elements: %s', M3_VIN, m3_data)
       time.sleep(WAIT_TIME)
       continue
-    
+
     break
 
   while True:
     mx_data = get_vehicle_data(MX_VIN)
 
-    if mx_data['response']['charge_state']['battery_range'] is None:
-      log().warning('Retry charge_earliest(), get_vehicle_data(%s) returned None for charge_state.battery_range: %s', MX_VIN, mx_data)
+    if any(x is None for x in get_check_list(mx_data)):
+      log().warning('Retry charge_earliest(), get_vehicle_data(%s) '
+                    'returned None for one or more elements: %s', MX_VIN, mx_data)
       time.sleep(WAIT_TIME)
       continue
 
@@ -378,11 +386,12 @@ def check_charge(vin):
     while True:
       data = get_vehicle_data(vin)
 
-      if data['response']['drive_state']['latitude'] is None:
-        log().warning('Retry check_charge(), get_vehicle_data(%s) returned None for drive_state.latitude: %s', vin, data)
+      if any(x is None for x in get_check_list(data)):
+        log().warning('Retry check_charge(), get_vehicle_data(%s) '
+                      'returned None for one or more elements: %s', vin, data)
         time.sleep(WAIT_TIME)
         continue
-      
+
       break
 
     if (
@@ -429,7 +438,7 @@ def calculate_scheduled_charging(scenario, m3_data, mx_data, m3_target_finish_ti
   m3_miles_needed = miles_needed['m3_miles_needed']
 
   # Calculate scheduled charging time based on location of cars
-  if scenario == 'mx_primary_shared_charging' or scenario == 'm3_primary_shared_charging':
+  if scenario == 'mx_primary_shared_rate' or scenario == 'm3_primary_shared_rate':
     mx_charging_time_at_full_rate = mx_miles_needed / MX_FULL_CHARGE_RATE_AT_PRIMARY  # hours
     m3_charging_time_at_full_rate = m3_miles_needed / M3_FULL_CHARGE_RATE_AT_PRIMARY  # hours
 
@@ -452,10 +461,10 @@ def calculate_scheduled_charging(scenario, m3_data, mx_data, m3_target_finish_ti
     # Car 2 |======================|
     #        Charging at full rate | 7:00
     if overlap <= 0:
-      if scenario == 'm3_primary_shared_charging': 
+      if scenario == 'm3_primary_shared_rate': 
         return m3_start_time_at_full_rate
 
-      if scenario == 'mx_primary_shared_charging': 
+      if scenario == 'mx_primary_shared_rate': 
         return mx_start_time_at_full_rate
         
     else:
@@ -602,10 +611,10 @@ def calculate_scheduled_charging(scenario, m3_data, mx_data, m3_target_finish_ti
           m3_miles_remaining_charging_time_at_full_rate = m3_miles_remaining / M3_FULL_CHARGE_RATE_AT_PRIMARY
           m3_start_time = mx_start_time_at_half_rate - timedelta(hours = m3_miles_remaining_charging_time_at_full_rate)
 
-      if scenario == 'm3_primary_shared_charging': 
+      if scenario == 'm3_primary_shared_rate': 
         return m3_start_time
 
-      if scenario == 'mx_primary_shared_charging': 
+      if scenario == 'mx_primary_shared_rate': 
         return mx_start_time
   elif scenario == 'mx_primary_full_rate':
     mx_start_time = mx_target_finish_time - timedelta(hours = (mx_miles_needed / MX_FULL_CHARGE_RATE_AT_PRIMARY))

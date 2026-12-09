@@ -47,7 +47,8 @@ def write_vehicle_data(vehicle, start_letter, start_col_idx):
 
       # check for missing data and retry
       if any(x is None for x in get_check_list(data)):
-        log().warning('Retry write_vehicle_data(), get_vehicle_data(%s) returned None for one or more values: %s', vehicle, data)
+        log().warning('Retry write_vehicle_data(), get_vehicle_data(%s) '
+                      'returned None for one or more elements: %s', vehicle, data)
         time.sleep(WAIT_TIME)
         continue
 
@@ -257,16 +258,21 @@ def int_to_alpha(start_index):
 # author: mjhwa@yahoo.com
 ##
 def get_check_list(data):
+  response = (data or {}).get('response') or {}
+  charge_state = response.get('charge_state') or {}
+  climate_state = response.get('climate_state') or {}
+  vehicle_state = response.get('vehicle_state') or {}
+
   return [
-    data["response"]["charge_state"]["battery_range"],
-    data["response"]["charge_state"]["battery_level"],
-    data['response']['charge_state']['charge_limit_soc'],
-    data['response']['climate_state']['inside_temp'],
-    data['response']['climate_state']['outside_temp'],
-    data['response']['vehicle_state']['tpms_pressure_fl'],
-    data['response']['vehicle_state']['tpms_pressure_fr'],
-    data['response']['vehicle_state']['tpms_pressure_rl'],
-    data['response']['vehicle_state']['tpms_pressure_rr']
+    charge_state.get('battery_range'),
+    charge_state.get('battery_level'),
+    charge_state.get('charge_limit_soc'),
+    climate_state.get('inside_temp'),
+    climate_state.get('outside_temp'),
+    vehicle_state.get('tpms_pressure_fl'),
+    vehicle_state.get('tpms_pressure_fr'),
+    vehicle_state.get('tpms_pressure_rl'),
+    vehicle_state.get('tpms_pressure_rr'),
   ]
 
 

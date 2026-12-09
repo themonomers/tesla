@@ -154,11 +154,12 @@ def start_m3_precondition():
     while True:
       data = get_vehicle_data(M3_VIN)
 
-      if data['response']['drive_state']['latitude'] is None:
-        log().warning('Retry start_m3_precondition(): get_vehicle_data() returned None for drive_state.latitude: %s', data)
+      if any(x is None for x in get_check_list(data)):
+        log().warning('Retry start_m3_precondition(), get_vehicle_data() '
+                      'returned None for one or more elements: %s', data)
         time.sleep(WAIT_TIME)
         continue
-      
+
       break
 
     if is_vehicle_at_primary(data):
@@ -252,11 +253,12 @@ def start_mx_precondition():
     while True:
       data = get_vehicle_data(MX_VIN)
 
-      if data['response']['drive_state']['latitude'] is None:
-        log().warning('Retry start_mx_precondition(): get_vehicle_data() returned None for drive_state.latitude: %s', data)
+      if any(x is None for x in get_check_list(data)):
+        log().warning('Retry start_mx_precondition(), get_vehicle_data() '
+                      'returned None for one or more elements: %s', data)
         time.sleep(WAIT_TIME)
         continue
-      
+
       break
 
     if is_vehicle_at_primary(data):
@@ -298,11 +300,12 @@ def stop_precondition(vin):
     while True:
       data = get_vehicle_data(vin)
 
-      if data['response']['drive_state']['latitude'] is None:
-        log().warning('Retry stop_precondition(): get_vehicle_data(%s) returned None for drive_state.latitude: %s', vin, data)
+      if any(x is None for x in get_check_list(data)):
+        log().warning('Retry stop_precondition(), get_vehicle_data(%s) '
+                      'returned None for one or more elements: %s', vin, data)
         time.sleep(WAIT_TIME)
         continue
-      
+
       break
 
     if (
@@ -312,6 +315,22 @@ def stop_precondition(vin):
       api.stop_precondition(vin)
   except Exception as e:
     log().error('stop_precondition(%s): %s', vin, e, exc_info=True)
+
+
+##
+# List of data points to check for missing data in the vehicle response. 
+#
+# author: mjhwa@yahoo.com
+##
+def get_check_list(data):
+  response = (data or {}).get('response') or {}
+  drive_state = response.get('drive_state') or {}
+
+  return [
+    drive_state.get('latitude'),
+    drive_state.get('longitude'),
+    drive_state.get('shift_state'),
+  ]
 
 
 def main(parser):
