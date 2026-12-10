@@ -105,26 +105,16 @@ def notify_is_tesla_plugged_in():
       break
 
     # send email notification if the car is not plugged in
-    charge_port_door_open = m3_data['response']['charge_state']['charge_port_door_open']
-    battery_level = m3_data['response']['charge_state']['battery_level']
-    battery_range = m3_data['response']['charge_state']['battery_range']
     send_plugged_in_message(
       'Model 3', 
-      battery_level, 
-      battery_range, 
-      charge_port_door_open, 
+      m3_data, 
       charge_config[8][1],
       EMAIL_1
     ) 
 
-    charge_port_door_open = mx_data['response']['charge_state']['charge_port_door_open']
-    battery_level = mx_data['response']['charge_state']['battery_level']
-    battery_range = mx_data['response']['charge_state']['battery_range']
     send_plugged_in_message(
       'Model X', 
-      battery_level, 
-      battery_range, 
-      charge_port_door_open, 
+      mx_data, 
       charge_config[8][2],
       EMAIL_2,
       bcc=EMAIL_1
@@ -714,11 +704,14 @@ def calculate_miles_needed(m3_data, mx_data):
 #
 # author: mjhwa@yahoo.com
 ##
-def send_plugged_in_message(vehicle, battery_level, battery_range, charge_port_door_open, notify, to, cc=None, bcc=None):
+def send_plugged_in_message(vehicle, data, notify, to, cc=None, bcc=None):
   # check if email notification is set to "on" first 
   if notify == 'on':
+    battery_level = data['response']['charge_state']['battery_level']
+    battery_range = data['response']['charge_state']['battery_range']
+
     # send an email if the charge port door is not open, i.e. not plugged in
-    if not charge_port_door_open:
+    if not data['response']['charge_state']['charge_port_door_open']:
       message = (
         f'Your car is not plugged in.\n\n'
         f'Current battery level is {battery_level}%, {battery_range} estimated miles.\n\n'

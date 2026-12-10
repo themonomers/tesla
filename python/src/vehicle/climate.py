@@ -175,9 +175,9 @@ def start_m3_precondition():
           continue # skip index 3 as it's not assigned in the API
 
         if mode == 'cool':
-            set_seat_cooling(M3_VIN, int(index + 1), int(item))
+          set_seat_cooling(M3_VIN, int(index + 1), int(item))
         else:
-            set_seat_heating(M3_VIN, int(index), int(item))
+          set_seat_heating(M3_VIN, int(index), int(item))
 
       # create crontab to stop preconditioning at preferred time later in the day
       setup_stop_cron(M3_VIN, stop_time)

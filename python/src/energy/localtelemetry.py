@@ -132,7 +132,17 @@ def get_local_token():
 ##
 def write_local_live_site_telemetry():
   try:
-    data = get_local_meters_aggregates()
+    while True:
+      data = get_local_meters_aggregates()
+
+      # check for missing data and retry
+      if any(x is None for x in get_check_list(data)):
+        log().warning('Retry write_local_live_site_telemetry(), get_local_meters_aggregates() '
+                      'returned None for one or more elements: %s', data)
+        time.sleep(WAIT_TIME)
+        continue
+
+      break
 
     json_body = []
 
@@ -181,6 +191,17 @@ def write_local_live_site_telemetry():
     })
 
     timestamp = datetime.now().replace(tzinfo=PAC).strftime('%Y-%m-%dT%H:%M:%S.%f%z')
+    while True:
+      data = get_local_system_status_soe()
+
+      if data['percentage'] is None:
+        log().warning('Retry write_local_live_site_telemetry(), get_local_system_status_soe() '
+                      'returned None for percentage: %s', data)
+        time.sleep(WAIT_TIME)
+        continue
+
+      break
+
     json_body.append({
       'measurement': 'energy_live',
       'tags': {
@@ -188,7 +209,7 @@ def write_local_live_site_telemetry():
       },
       'time': split_timestamp(timestamp),  
       'fields': {
-        'value': float(get_local_system_status_soe()['percentage'])
+        'value': float(data['percentage'])
       }
     })
 
@@ -199,6 +220,30 @@ def write_local_live_site_telemetry():
     client.close()
   except Exception as e:
     log().error('write_local_live_site_telemetry(): %s', e, exc_info=True)
+
+
+##
+# List of data points to check for missing data in the vehicle response. 
+#
+# author: mjhwa@yahoo.com
+##
+def get_check_list(data):
+  data = data or {}
+  solar = data.get('solar') or {}
+  battery = data.get('battery') or {}
+  site = data.get('site') or {}
+  load = data.get('load') or {}
+
+  return [
+    solar.get('last_communication_time'),
+    solar.get('instant_power'),
+    battery.get('last_communication_time'),
+    battery.get('instant_power'),
+    site.get('last_communication_time'),
+    site.get('instant_power'),
+    load.get('last_communication_time'),
+    load.get('instant_power'),
+  ]
 
 
 ##
