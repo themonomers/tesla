@@ -382,16 +382,18 @@ def check_charge(vin):
         time.sleep(WAIT_TIME)
         continue
 
-      break
+      if (
+        is_vehicle_at_primary(data) 
+        and data['response']['charge_state']['charging_state'] != CHARGING_STATE_CHARGING
+        and data['response']['charge_state']['charging_state'] != CHARGING_STATE_COMPLETE 
+        and data['response']['charge_state']['battery_level'] <= data['response']['charge_state']['charge_limit_soc']
+      ):
+        log().warning('check_charge(%s): Scheduled charging failed to start.  Starting backup charging.', vin)
+        start_charge(vin)
+        time.sleep(WAIT_TIME)
+        continue
 
-    if (
-      is_vehicle_at_primary(data) 
-      and data['response']['charge_state']['charging_state'] != CHARGING_STATE_CHARGING
-      and data['response']['charge_state']['charging_state'] != CHARGING_STATE_COMPLETE 
-      and data['response']['charge_state']['battery_level'] <= data['response']['charge_state']['charge_limit_soc']
-    ):
-      log().warning('check_charge(%s): Scheduled charging failed to start.  Starting backup charging.', vin)
-      start_charge(vin)
+      break
   except Exception as e:
     log().error('check_charge(%s): %s', vin, e, exc_info=True)
 
