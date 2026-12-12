@@ -716,21 +716,20 @@ def calculate_miles_needed(m3_data, mx_data):
 # author: mjhwa@yahoo.com
 ##
 def send_plugged_in_message(data, notify, to, cc=None, bcc=None):
-  # check if email notification is set to "on" first 
-  if notify == 'on':
+  # check if email notification is set to "on" and send an email if the charge 
+  # port door is not open, i.e. not plugged in
+  if notify == 'on' and not data['response']['charge_state']['charge_port_door_open']:
     battery_level = data['response']['charge_state']['battery_level']
     battery_range = data['response']['charge_state']['battery_range']
     vehicle = get_car_type(data)
 
-    # send an email if the charge port door is not open, i.e. not plugged in
-    if not data['response']['charge_state']['charge_port_door_open']:
-      message = (
-        f'Your car is not plugged in.\n\n'
-        f'Current battery level is {battery_level}%, {battery_range} estimated miles.\n\n'
-        f'-Your {vehicle}'
-      )
-      send_email(f'Please Plug In Your {vehicle}', message, to, cc, bcc)
-      log().debug('send email: %s', message)
+    message = (
+      f'Your car is not plugged in.\n\n'
+      f'Current battery level is {battery_level}%, {battery_range} estimated miles.\n\n'
+      f'-Your {vehicle}'
+    )
+    send_email(f'Please Plug In Your {vehicle}', message, to, cc, bcc)
+    log().debug('send email: %s', message)
 
 
 ##
@@ -741,15 +740,15 @@ def send_plugged_in_message(data, notify, to, cc=None, bcc=None):
 def send_scheduled_charge_message(data, charge_start_time, finish_time, climate_start_time, to, cc=None, bcc=None):
   message = ''
   subject = ''
-
-  battery_lvl = data['response']['charge_state']['battery_level']
-  battery_rng = data['response']['charge_state']['battery_range']
-  charge_lim  = data['response']['charge_state']['charge_limit_soc']
-  est_limit_range = round((battery_rng / battery_lvl) * charge_lim)
-  est_curr_range  = round(battery_rng)
   vehicle = get_car_type(data)
 
   if charge_start_time is not None:
+    battery_lvl = data['response']['charge_state']['battery_level']
+    battery_rng = data['response']['charge_state']['battery_range']
+    charge_lim  = data['response']['charge_state']['charge_limit_soc']
+    est_limit_range = round((battery_rng / battery_lvl) * charge_lim)
+    est_curr_range  = round(battery_rng)
+
     message += (
       f'The {vehicle} is set to charge at {charge_start_time:%B %d, %Y %H:%M} '
       f'to {charge_lim}% by {finish_time:%H:%M}, {est_limit_range} miles of estimated range. '
