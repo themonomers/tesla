@@ -106,14 +106,12 @@ def notify_is_tesla_plugged_in():
 
     # send email notification if the car is not plugged in
     send_plugged_in_message(
-      'Model 3', 
       m3_data, 
       charge_config[8][1],
       EMAIL_1
     ) 
 
     send_plugged_in_message(
-      'Model X', 
       mx_data, 
       charge_config[8][2],
       EMAIL_2,
@@ -141,7 +139,6 @@ def notify_is_tesla_plugged_in():
 
     # send email notification if either charging or preconditioning is scheduled
     send_scheduled_charge_message(
-      'Model 3',
       m3_data,
       m3_charge_start_time,
       m3_target_finish_time,
@@ -149,7 +146,6 @@ def notify_is_tesla_plugged_in():
       EMAIL_1
     )
     send_scheduled_charge_message(
-      'Model X',
       mx_data,
       mx_charge_start_time,
       mx_target_finish_time,
@@ -174,6 +170,7 @@ def get_check_list(data):
   charge_state = response.get('charge_state') or {}
   drive_state = response.get('drive_state') or {}
   vehicle_state = response.get('vehicle_state') or {}
+  vehicle_config = response.get('vehicle_config') or {}
 
   return [
     response.get('vin'),
@@ -189,7 +186,21 @@ def get_check_list(data):
     vehicle_state.get('tpms_pressure_rl'),
     vehicle_state.get('tpms_pressure_rr'),
     vehicle_state.get('vehicle_name'),
+    vehicle_config.get('car_type'),
   ]
+
+
+##
+# Modify car_type attribute to a string that is used in email messages.
+#
+# author: mjhwa@yahoo.com
+##
+def get_car_type(data):
+  car = 'model'
+  car_type = data['response']['vehicle_config']['car_type']
+  _, suffix = car_type.split(car, 1)
+
+  return f'{car.capitalize()} {suffix.strip().upper()}'
 
 
 def schedule_m3_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
@@ -302,8 +313,8 @@ def charge_earliest():
   print('Charging at earliest off-peak time')
   print('==================================')
   print(f'Start time: {get_tomorrow_time(EARLIEST_CHARGING_START_TIME):{DATE_FMT}}')
-  print(f'Model 3 estimated finish time: {m3_finish_time:{DATE_FMT}}')
-  print(f'Model X estimated finish time: {mx_finish_time:{DATE_FMT}}')
+  print(f'{get_car_type(m3_data)} estimated finish time: {m3_finish_time:{DATE_FMT}}')
+  print(f'{get_car_type(mx_data)} estimated finish time: {mx_finish_time:{DATE_FMT}}')
   confirm = input('\nDo you want to override scheduled departure to scheduled start at earliest off-peak time (y/N)?: ')
   if confirm == 'y':
     # set cars for scheduled charging at the earliest off-peak time
@@ -313,7 +324,6 @@ def charge_earliest():
     confirm = input('\nDo you want email confirmation (y/N])?: ')
     if confirm == 'y':
       send_scheduled_charge_message(
-        'Model 3',
         m3_data,
         m3_start_time,
         m3_finish_time,
@@ -321,7 +331,6 @@ def charge_earliest():
         EMAIL_1
       )
       send_scheduled_charge_message(
-        'Model X',
         mx_data,
         mx_start_time,
         mx_finish_time,
@@ -706,11 +715,12 @@ def calculate_miles_needed(m3_data, mx_data):
 #
 # author: mjhwa@yahoo.com
 ##
-def send_plugged_in_message(vehicle, data, notify, to, cc=None, bcc=None):
+def send_plugged_in_message(data, notify, to, cc=None, bcc=None):
   # check if email notification is set to "on" first 
   if notify == 'on':
     battery_level = data['response']['charge_state']['battery_level']
     battery_range = data['response']['charge_state']['battery_range']
+    vehicle = get_car_type(data)
 
     # send an email if the charge port door is not open, i.e. not plugged in
     if not data['response']['charge_state']['charge_port_door_open']:
@@ -728,7 +738,7 @@ def send_plugged_in_message(vehicle, data, notify, to, cc=None, bcc=None):
 #
 # author: mjhwa@yahoo.com
 ##
-def send_scheduled_charge_message(vehicle, data, charge_start_time, finish_time, climate_start_time, to, cc=None, bcc=None):
+def send_scheduled_charge_message(data, charge_start_time, finish_time, climate_start_time, to, cc=None, bcc=None):
   message = ''
   subject = ''
 
@@ -737,6 +747,7 @@ def send_scheduled_charge_message(vehicle, data, charge_start_time, finish_time,
   charge_lim  = data['response']['charge_state']['charge_limit_soc']
   est_limit_range = round((battery_rng / battery_lvl) * charge_lim)
   est_curr_range  = round(battery_rng)
+  vehicle = get_car_type(data)
 
   if charge_start_time is not None:
     message += (

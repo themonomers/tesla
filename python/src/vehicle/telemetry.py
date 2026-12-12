@@ -4,6 +4,7 @@ import itertools
 import string
 
 from vehicle.api import get_vehicle_data
+from vehicle.charge import get_car_type
 from common.googleutil import get_google_sheet_service, find_open_row
 from common.emailutil import send_email
 from common.utilities import bar_to_psi, celsius_to_fahrenheit
@@ -26,11 +27,11 @@ SHEET_PASTE_TYPE = 'PASTE_NORMAL'
 
 
 def write_m3_telemetry():
-  write_vehicle_data('Model 3', 'A', 2)
+  write_vehicle_data(M3_VIN, 'A', 2)
 
 
 def write_mx_telemetry():
-  write_vehicle_data('Model X', 'V', 23)
+  write_vehicle_data(MX_VIN, 'V', 23)
 
 
 ##
@@ -39,16 +40,16 @@ def write_mx_telemetry():
 #
 # author: mjhwa@yahoo.com
 ##
-def write_vehicle_data(vehicle, start_letter, start_col_idx):
+def write_vehicle_data(vin, start_letter, start_col_idx):
   try:
     while True:
       # get rollup of vehicle data
-      data = get_vehicle_data(M3_VIN if vehicle == 'Model 3' else MX_VIN)
+      data = get_vehicle_data(vin)
 
       # check for missing data and retry
       if any(x is None for x in get_check_list(data)):
         log().warning('Retry write_vehicle_data(), get_vehicle_data(%s) '
-                      'returned None for one or more elements: %s', vehicle, data)
+                      'returned None for one or more elements: %s', vin, data)
         time.sleep(WAIT_TIME)
         continue
 
@@ -213,10 +214,40 @@ def write_vehicle_data(vehicle, start_letter, start_col_idx):
     service.close()
 
     # send email notification
+    vehicle = get_car_type(data)
     message = f'{vehicle} telemetry successfully logged on {datetime.today():%B %d, %Y %H:%M:%S}.'
     send_email(f'{vehicle} Telemetry Logged', message, EMAIL_1)
   except Exception as e:
     log().error('write_vehicle_data(%s): %s', vehicle, e, exc_info=True)
+
+
+##
+# List of data points to check for missing data in the vehicle response. 
+#
+# author: mjhwa@yahoo.com
+##
+def get_check_list(data):
+  response = (data or {}).get('response') or {}
+  charge_state = response.get('charge_state') or {}
+  climate_state = response.get('climate_state') or {}
+  vehicle_state = response.get('vehicle_state') or {}
+  vehicle_config = response.get('vehicle_config') or {}
+
+  return [
+    charge_state.get('charge_port_door_open'),
+    charge_state.get('charging_state'),
+    charge_state.get('battery_range'),
+    charge_state.get('battery_level'),
+    charge_state.get('charge_limit_soc'),
+    climate_state.get('inside_temp'),
+    climate_state.get('outside_temp'),
+    vehicle_state.get('odometer'),
+    vehicle_state.get('tpms_pressure_fl'),
+    vehicle_state.get('tpms_pressure_fr'),
+    vehicle_state.get('tpms_pressure_rl'),
+    vehicle_state.get('tpms_pressure_rr'),
+    vehicle_config.get('car_type'),
+  ]
 
 
 ##
@@ -250,30 +281,6 @@ def int_to_alpha(start_index):
       chars.append(alphabet[n % 26])
       n = (n // 26) - 1
     return ''.join(reversed(chars))
-
-
-##
-# List of data points to check for missing data in the vehicle response. 
-#
-# author: mjhwa@yahoo.com
-##
-def get_check_list(data):
-  response = (data or {}).get('response') or {}
-  charge_state = response.get('charge_state') or {}
-  climate_state = response.get('climate_state') or {}
-  vehicle_state = response.get('vehicle_state') or {}
-
-  return [
-    charge_state.get('battery_range'),
-    charge_state.get('battery_level'),
-    charge_state.get('charge_limit_soc'),
-    climate_state.get('inside_temp'),
-    climate_state.get('outside_temp'),
-    vehicle_state.get('tpms_pressure_fl'),
-    vehicle_state.get('tpms_pressure_fr'),
-    vehicle_state.get('tpms_pressure_rl'),
-    vehicle_state.get('tpms_pressure_rr'),
-  ]
 
 
 def get_battery_capacity(data):
