@@ -29,7 +29,8 @@ from common.constants import (
   M3_VIN,
   MX_VIN,
   EMAIL_1,
-  CHARGING_STATE_COMPLETE
+  CHARGING_STATE_COMPLETE,
+  CHARGING_STATE_DISCONNECTED
 )
 from datetime import timedelta, datetime
 from collections import namedtuple
@@ -46,10 +47,10 @@ RECOMMENDED_TIRE_PRESSURE_MX = 42  # (psi)
 
 
 ##
-# Checks to see if the vehicles are plugged in, inferred from the charge 
-# port door status, and sends an email to notify if it's not.  Also sets 
-# scheduled charging time to start charging at the calculated date and time. 
-# Skips if it's not within 0.25 miles from the primary location.
+# Checks to see if the vehicles are plugged in and sends an email to 
+# notify if it's not.  Also sets scheduled charging time to start 
+# charging at the calculated date and time.  Skips if it's not within 
+# 0.25 miles from the primary location.
 #
 # If one of the other cars is in the secondary location, set time charge 
 # start time based on the secondary charge rate and set the charge start 
@@ -174,7 +175,6 @@ def get_check_list(data):
 
   return [
     response.get('vin'),
-    charge_state.get('charge_port_door_open'),
     charge_state.get('battery_level'),
     charge_state.get('battery_range'),
     charge_state.get('charging_state'),
@@ -716,9 +716,12 @@ def calculate_miles_needed(m3_data, mx_data):
 # author: mjhwa@yahoo.com
 ##
 def send_plugged_in_message(data, notify, to, cc=None, bcc=None):
-  # check if email notification is set to "on" and send an email if the charge 
-  # port door is not open, i.e. not plugged in
-  if notify == 'on' and not data['response']['charge_state']['charge_port_door_open']:
+  # check if email notification is set to "on" and send an email if the 
+  # vehicle is not plugged in
+  if (
+    notify == 'on' 
+    and data['response']['charge_state']['charging_state'] == CHARGING_STATE_DISCONNECTED
+  ):
     battery_level = data['response']['charge_state']['battery_level']
     battery_range = data['response']['charge_state']['battery_range']
     vehicle = get_car_type(data)

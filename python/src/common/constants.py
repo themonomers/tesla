@@ -14,6 +14,7 @@ PRIMARY_LAT = float(encrypted_config['vehicle']['primary_lat'])
 PRIMARY_LNG = float(encrypted_config['vehicle']['primary_lng'])
 EV_SPREADSHEET_ID = encrypted_config['google']['ev_spreadsheet_id'] 
 CHARGING_STATE_COMPLETE = 'Complete'
+CHARGING_STATE_DISCONNECTED = 'Disconnected'
 
 #Tesla
 ACCESS_TOKEN = token['tesla']['access_token']

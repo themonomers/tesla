@@ -17,7 +17,8 @@ from common.constants import (
   EV_SPREADSHEET_ID,
   WAIT_TIME,
   EMAIL_1,
-  CHARGING_STATE_COMPLETE
+  CHARGING_STATE_COMPLETE,
+  CHARGING_STATE_DISCONNECTED
 )
 from datetime import datetime
 
@@ -101,7 +102,7 @@ def write_vehicle_data(vin, start_letter, start_col_idx):
     # eod range because it won't charge
     if (
       starting_range < eod_range 
-      or not data['response']['charge_state']['charge_port_door_open']
+      or data['response']['charge_state']['charging_state'] == CHARGING_STATE_DISCONNECTED
       or data['response']['charge_state']['charging_state'] == CHARGING_STATE_COMPLETE
     ):
       starting_range = eod_range
@@ -234,7 +235,6 @@ def get_check_list(data):
   vehicle_config = response.get('vehicle_config') or {}
 
   return [
-    charge_state.get('charge_port_door_open'),
     charge_state.get('charging_state'),
     charge_state.get('battery_range'),
     charge_state.get('battery_level'),
