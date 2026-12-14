@@ -64,6 +64,14 @@ def set_precondition(data, eco_mode, start_time):
   return None
 
 
+def start_m3_precondition():
+  start_precondition(M3_VIN, 1)
+
+
+def start_mx_precondition():
+  start_precondition(MX_VIN, 10)
+
+
 ##
 # Checks a Google Sheet for heating and cooling preferences and sends a command 
 # to precondition the car.  Includes seat heating preferences. Originally this 
@@ -71,92 +79,71 @@ def set_precondition(data, eco_mode, start_time):
 # it might be more comfortable for the occupants to look at the average of the 
 # two to determine when to pre-heat/cool.
 #
-# Trying to use a weather API instead of the inside or outside temp data from 
-# the cars.  The temp data from the cars don't seem to be accurate enough 
-# and not representative of passenger comfort of when to pre-heat/cool.
+# Uses a weather API instead of the inside or outside temp data from the cars.  
+# The temp data from the cars don't seem to be accurate enough and not 
+# representative of passenger comfort of when to pre-heat/cool.
 #
 # author: mjhwa@yahoo.com
 ##
-def start_m3_precondition():
+def start_precondition(vin, start_col_idx):
   try:
     # get configuration info
     service = get_google_sheet_service()
     climate_config = service.spreadsheets().values().get(
       spreadsheetId=EV_SPREADSHEET_ID, 
-      range='Climate!A3:P22'
+      range='Climate!A3:S22'
     ).execute().get('values', [])
     service.close()
 
     # check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-    if climate_config[19][1] == 'on': return
-    
+    if climate_config[19][start_col_idx] == 'on': return
+
+    # get today's day of week to compare against Google Sheet climate preferences for that day
+    day_of_week = datetime.today().strftime('%A')
+    dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
+
     # get local weather
     wdata = get_current_weather(PRIMARY_LAT, PRIMARY_LNG)
     log().debug('temp: %s', wdata['current']['temp'])
-    
-    log().debug('cold temp threshold: %s', climate_config[17][1])
-    log().debug('hot temp threshold: %s', climate_config[18][1])
+    log().debug('cold temp threshold: %s', climate_config[17][start_col_idx])
+    log().debug('hot temp threshold: %s', climate_config[18][start_col_idx])
 
-    # get today's day of week to compare against Google Sheet temp preferences 
-    # for that day
-    day_of_week = datetime.today().strftime('%A')
-    dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
-    seats = []
+    # compare temp readings and threshold to determine heating or cooling temps to use
     mode = ''
-    
-    # compare temp readings and threshold to determine heating or cooling temps 
-    # to use
-    if wdata['current']['temp'] < float(climate_config[17][1]):
+    if wdata['current']['temp'] < float(climate_config[17][start_col_idx]):
+      # check if the specific day is marked as "skip"
+      if climate_config[dow_index[0]][start_col_idx + 7] == 'skip': return
+
       # get pre-heat preferences  
-      try:
-        d_temp = float(climate_config[dow_index[0]][1])
-        p_temp = float(climate_config[dow_index[0]][2])
-      except ValueError:
-        return
-
-      seats.append(climate_config[dow_index[0]][3])
-      seats.append(climate_config[dow_index[0]][4])
-      seats.append(climate_config[dow_index[0]][5])
-      seats.append(-1) # placeholder for index 3 as it's not assigned in the API
-      seats.append(climate_config[dow_index[0]][6])
-      seats.append(climate_config[dow_index[0]][7])
-
-      if climate_config[dow_index[0]][9] == 'skip':
-        return
-      else:
-        stop_time = get_today_time(climate_config[dow_index[0]][9])  
+      climate_preferences = get_climate_preferences(climate_config, dow_index[0], start_col_idx)
 
       mode = 'heat'
-    elif wdata['current']['temp'] > float(climate_config[18][1]):
+    elif wdata['current']['temp'] > float(climate_config[18][start_col_idx]):
+      if climate_config[dow_index[1]][start_col_idx + 7] == 'skip': return
+
       # get pre-cool preferences
-      try:
-        d_temp = float(climate_config[dow_index[1]][1])
-        p_temp = float(climate_config[dow_index[1]][2])
-      except ValueError:
-        return
-
-      seats.append(climate_config[dow_index[1]][3])
-      seats.append(climate_config[dow_index[1]][4])
-
-      if climate_config[dow_index[1]][9] == 'skip':
-        return
-      else:
-        stop_time = get_today_time(climate_config[dow_index[1]][9])
+      climate_preferences = get_climate_preferences(climate_config, dow_index[1], start_col_idx)
 
       mode = 'cool'
     else:
       return # outside temp is within cold and hot thresholds so no preconditioning required; inside and outside car temp readings seem to be inaccurate until the HVAC runs
 
+    d_temp = climate_preferences['d_temp']
+    p_temp = climate_preferences['p_temp']
+    seats = climate_preferences['seats']
+    stop_time = climate_preferences['stop_time']
     log().debug('d_temp: %s', d_temp)
     log().debug('p_temp: %s', p_temp)
     log().debug('seats: %s', seats)
+    log().debug('stop_time: %s', stop_time)
+
     # no need to execute if the car is not at primary location
     while True:
-      data = get_vehicle_data(M3_VIN)
+      data = get_vehicle_data(vin)
 
       if any(x is None for x in get_check_list(data)):
-        log().warning('Retry start_m3_precondition(), get_vehicle_data() '
-                      'returned None for one or more elements: %s', data)
+        log().warning('Retry start_precondition(), get_vehicle_data(%s) '
+                      'returned None for one or more elements: %s', vin, data)
         time.sleep(WAIT_TIME)
         continue
 
@@ -164,10 +151,10 @@ def start_m3_precondition():
 
     if is_vehicle_at_primary(data):
       # send command to start auto conditioning
-      api.start_precondition(M3_VIN)
+      api.start_precondition(vin)
 
       # set driver and passenger temps
-      set_temp(M3_VIN, d_temp, p_temp)
+      set_temp(vin, d_temp, p_temp)
       
       # set seat heater settings
       for index, item in enumerate(seats):
@@ -175,107 +162,50 @@ def start_m3_precondition():
           continue # skip index 3 as it's not assigned in the API
 
         if mode == 'cool':
-          set_seat_cooling(M3_VIN, int(index + 1), int(item))
+          set_seat_cooling(vin, int(index + 1), int(item))
         else:
-          set_seat_heating(M3_VIN, int(index), int(item))
+          set_seat_heating(vin, int(index), int(item))
 
       # create crontab to stop preconditioning at preferred time later in the day
-      setup_stop_cron(M3_VIN, stop_time)
+      setup_stop_cron(vin, stop_time)
   except Exception as e:
-    log().error('start_m3_precondition(): %s', e, exc_info=True)
+    log().error('start_precondition(%s): %s', vin, e, exc_info=True)
 
 
-def start_mx_precondition():
+##
+# Extract climate configuration data out of Google Sheets.
+#
+# author: mjhwa@yahoo.com
+##
+def get_climate_preferences(climate_config, dow_index, start_col_idx):
+  d_temp = 0
+  p_temp = 0
+  seats = []
+  stop_time = ''
+
   try:
-    # get configuration info
-    service = get_google_sheet_service()
-    climate_config = service.spreadsheets().values().get(
-      spreadsheetId=EV_SPREADSHEET_ID, 
-      range='Climate!A3:P22'
-    ).execute().get('values', [])
-    service.close()
+    d_temp = float(climate_config[dow_index][start_col_idx])
+    p_temp = float(climate_config[dow_index][start_col_idx + 1])
+  except ValueError:
+    return
 
-    # check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-    if climate_config[19][10] == 'on': return
-    
-    # get local weather
-    wdata = get_current_weather(PRIMARY_LAT, PRIMARY_LNG)
-    log().debug('temp: %s', wdata['current']['temp'])    
+  seats.append(climate_config[dow_index][start_col_idx + 2])
+  seats.append(climate_config[dow_index][start_col_idx + 3])
+  seats.append(climate_config[dow_index][start_col_idx + 4])
+  seats.append(-1) # placeholder for index 3 as it's not assigned in the API
+  seats.append(climate_config[dow_index][start_col_idx + 5])
+  seats.append(climate_config[dow_index][start_col_idx + 6])
 
-    log().debug('cold temp threshold: %s', climate_config[17][10])
-    log().debug('hot temp threshold: %s', climate_config[18][10])
+  stop_time = get_today_time(climate_config[dow_index][start_col_idx + 8])  
 
-    # get today's day of week to compare against Google Sheet temp preferences 
-    # for that day
-    day_of_week = datetime.today().strftime('%A')
-    dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
-    seats = []
-    
-    # compare temp readings and threshold to determine heating or cooling temps 
-    # to use
-    if wdata['current']['temp'] < float(climate_config[17][10]):
-      # get pre-heat preferences
-      try:
-        d_temp = float(climate_config[dow_index[0]][10])
-        p_temp = float(climate_config[dow_index[0]][11])
-      except ValueError:
-        return
+  climate_preferences = {
+    'd_temp': d_temp,
+    'p_temp': p_temp,
+    'seats': seats,
+    'stop_time': stop_time
+  }
 
-      seats.append(climate_config[dow_index[0]][12])
-      seats.append(climate_config[dow_index[0]][13])
-
-      if climate_config[dow_index[0]][15] == 'skip':
-        return
-      else:
-        stop_time = get_today_time(climate_config[dow_index[0]][15])
-    elif wdata['current']['temp'] > float(climate_config[18][10]):
-      # get pre-cool preferences
-      try:
-        d_temp = float(climate_config[dow_index[1]][10])
-        p_temp = float(climate_config[dow_index[1]][11])
-      except ValueError:
-        return
-
-      seats.append(climate_config[dow_index[1]][12])
-      seats.append(climate_config[dow_index[1]][13])
-
-      if climate_config[dow_index[1]][15] == 'skip':
-        return
-      else:
-        stop_time = get_today_time(climate_config[dow_index[1]][15])
-    else:
-      return # outside temp is within cold and hot thresholds so no preconditioning required; inside and outside car temp readings seem to be inaccurate until the HVAC runs
-
-    log().debug('d_temp: %s', d_temp)
-    log().debug('p_temp: %s', p_temp)
-    log().debug('seats: %s', seats)
-    # no need to execute if the car is not at primary location
-    while True:
-      data = get_vehicle_data(MX_VIN)
-
-      if any(x is None for x in get_check_list(data)):
-        log().warning('Retry start_mx_precondition(), get_vehicle_data() '
-                      'returned None for one or more elements: %s', data)
-        time.sleep(WAIT_TIME)
-        continue
-
-      break
-
-    if is_vehicle_at_primary(data):
-      # send command to start auto conditioning
-      api.start_precondition(MX_VIN)
-
-      # set driver and passenger temps
-      set_temp(MX_VIN, d_temp, p_temp)
-
-      # set seat heater settings
-      for index, item in enumerate(seats):
-        set_seat_heating(MX_VIN, int(index), int(item))
-      
-      # create crontab to stop preconditioning at preferred time later in the day
-      setup_stop_cron(MX_VIN, stop_time)
-  except Exception as e: 
-    log().error('start_mx_precondition(): %s', e, exc_info=True)
+  return climate_preferences
 
 
 def setup_stop_cron(vin, stop_time):
