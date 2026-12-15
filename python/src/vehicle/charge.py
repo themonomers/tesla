@@ -30,7 +30,8 @@ from common.constants import (
   MX_VIN,
   EMAIL_1,
   CHARGING_STATE_COMPLETE,
-  CHARGING_STATE_DISCONNECTED
+  CHARGING_STATE_DISCONNECTED,
+  CLIMATE_PRECONDITION_DAY_SKIP
 )
 from datetime import timedelta, datetime
 from collections import namedtuple
@@ -111,7 +112,6 @@ def notify_is_tesla_plugged_in():
       charge_config[8][1],
       EMAIL_1
     ) 
-
     send_plugged_in_message(
       mx_data, 
       charge_config[8][2],
@@ -131,10 +131,10 @@ def notify_is_tesla_plugged_in():
     m3_climate_start_time = None
     mx_climate_start_time = None
     dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
-    if climate_config[dow_index[0]][8] != 'skip':
+    if climate_config[dow_index[0]][8] != CLIMATE_PRECONDITION_DAY_SKIP:
       m3_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][8])
       m3_climate_start_time = set_precondition(m3_data, climate_config[19][1], m3_climate_start_time)
-    if climate_config[dow_index[0]][17] != 'skip':
+    if climate_config[dow_index[0]][17] != CLIMATE_PRECONDITION_DAY_SKIP:
       mx_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][17])
       mx_climate_start_time = set_precondition(mx_data, climate_config[19][10], mx_climate_start_time)
 

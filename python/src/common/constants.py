@@ -15,6 +15,7 @@ PRIMARY_LNG = float(encrypted_config['vehicle']['primary_lng'])
 EV_SPREADSHEET_ID = encrypted_config['google']['ev_spreadsheet_id'] 
 CHARGING_STATE_COMPLETE = 'Complete'
 CHARGING_STATE_DISCONNECTED = 'Disconnected'
+CLIMATE_PRECONDITION_DAY_SKIP = 'skip'
 
 #Tesla
 ACCESS_TOKEN = token['tesla']['access_token']

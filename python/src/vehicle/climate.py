@@ -25,9 +25,14 @@ from common.constants import (
   EV_SPREADSHEET_ID,
   PRIMARY_LAT,
   PRIMARY_LNG,
-  WAIT_TIME
+  WAIT_TIME,
+  CLIMATE_PRECONDITION_DAY_SKIP
 )
 from datetime import datetime
+
+CLIMATE_ECO_MODE_ON = 'on'
+CLIMATE_MODE_HEAT = 'heat'
+CLIMATE_MODE_COOL = 'cool'
 
 
 ##
@@ -47,7 +52,7 @@ def set_precondition(data, eco_mode, start_time):
 
   # check if eco mode is off first so we don't have to even call the 
   # Tesla API if we don't have to
-  if eco_mode == 'off':
+  if eco_mode != CLIMATE_ECO_MODE_ON:
     # check if the car is with 0.25 miles of the primary location
     if is_vehicle_at_primary(data):
       # create precondition start crontab at preferred time tomorrow
@@ -96,7 +101,7 @@ def start_precondition(vin, start_col_idx):
     service.close()
 
     # check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-    if climate_config[19][start_col_idx] == 'on': return
+    if climate_config[19][start_col_idx] == CLIMATE_ECO_MODE_ON: return
 
     # get today's day of week to compare against Google Sheet climate preferences for that day
     day_of_week = datetime.today().strftime('%A')
@@ -112,19 +117,19 @@ def start_precondition(vin, start_col_idx):
     mode = ''
     if wdata['current']['temp'] < float(climate_config[17][start_col_idx]):
       # check if the specific day is marked as "skip"
-      if climate_config[dow_index[0]][start_col_idx + 7] == 'skip': return
+      if climate_config[dow_index[0]][start_col_idx + 7] == CLIMATE_PRECONDITION_DAY_SKIP: return
 
       # get pre-heat preferences  
       climate_preferences = get_climate_preferences(climate_config, dow_index[0], start_col_idx)
 
-      mode = 'heat'
+      mode = CLIMATE_MODE_HEAT
     elif wdata['current']['temp'] > float(climate_config[18][start_col_idx]):
-      if climate_config[dow_index[1]][start_col_idx + 7] == 'skip': return
+      if climate_config[dow_index[1]][start_col_idx + 7] == CLIMATE_PRECONDITION_DAY_SKIP: return
 
       # get pre-cool preferences
       climate_preferences = get_climate_preferences(climate_config, dow_index[1], start_col_idx)
 
-      mode = 'cool'
+      mode = CLIMATE_MODE_COOL
     else:
       return # outside temp is within cold and hot thresholds so no preconditioning required; inside and outside car temp readings seem to be inaccurate until the HVAC runs
 
@@ -161,10 +166,10 @@ def start_precondition(vin, start_col_idx):
         if index == 3:
           continue # skip index 3 as it's not assigned in the API
 
-        if mode == 'cool':
-          set_seat_cooling(vin, int(index + 1), int(item))
-        else:
+        if mode == CLIMATE_MODE_HEAT:
           set_seat_heating(vin, int(index), int(item))
+        else:
+          set_seat_cooling(vin, int(index + 1), int(item))
 
       # create crontab to stop preconditioning at preferred time later in the day
       setup_stop_cron(vin, stop_time)
@@ -257,6 +262,7 @@ def get_check_list(data):
   drive_state = response.get('drive_state') or {}
 
   return [
+    response.get('vin'),
     drive_state.get('latitude'),
     drive_state.get('longitude'),
     drive_state.get('shift_state'),
