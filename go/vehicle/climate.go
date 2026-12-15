@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/themonomers/tesla/go/common"
+	"google.golang.org/api/sheets/v4"
 )
 
 var GetTodayTime = common.GetTodayTime
@@ -44,6 +45,14 @@ func SetPrecondition(data map[string]any, eco_mode string, start_time time.Time)
 	}
 }
 
+func StartM3Precondition() {
+	startPrecondition(common.EncryptedCfg.Vehicle.M3Vin, 1)
+}
+
+func StartMXPrecondition() {
+	startPrecondition(common.EncryptedCfg.Vehicle.MxVin, 10)
+}
+
 // Checks a Google Sheet for heating and cooling preferences and sends a command
 // to precondition the car.  Includes seat heating preferences. Originally this
 // just used the inside car temp but to also account for the outside temperature,
@@ -53,96 +62,68 @@ func SetPrecondition(data map[string]any, eco_mode string, start_time time.Time)
 // Trying to use a weather API instead of the inside or outside temp data from
 // the cars.  The temp data from the cars don't seem to be accurate enough
 // and not representative of passenger comfort of when to pre-heat/cool.
-func StartM3Precondition() {
+func startPrecondition(vin string, startColIdx int64) {
 	// get configuration info
 	srv := GetGoogleSheetService()
-	climate_config, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:P22").Do()
+	climateConfig, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:S22").Do()
 	if err != nil {
-		slog.Error("StartM3Precondition(): srv.Spreadsheets.Values.Get(): " + err.Error())
+		slog.Error("startPrecondition(): srv.Spreadsheets.Values.Get(): " + err.Error())
 	}
 
 	// check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-	if climate_config.Values[19][1] == "on" {
+	if climateConfig.Values[19][startColIdx] == "on" {
 		return
 	}
+
+	// get today's day of week to compare against Google Sheet temp preferences for that day
+	dayOfWeek := time.Now().Format("Monday")
+	dowIndex := FindStringIn2DArray(climateConfig.Values, dayOfWeek)
 
 	// get local weather
 	wdata := common.GetCurrentWeather(common.EncryptedCfg.Vehicle.PrimaryLat, common.EncryptedCfg.Vehicle.PrimaryLng)
 
-	// get today's day of week to compare against Google Sheet temp preferences
-	// for that day
-	day_of_week := time.Now().Format("Monday")
-	dow_index := FindStringIn2DArray(climate_config.Values, day_of_week)
-	var d_temp float64
-	var p_temp float64
-	var seats []int
-	var stop_time time.Time
+	// compare temp readings and threshold to determine heating or cooling temps to use
 	var mode string
+	var climatePreferences map[string]any
+	configTempCold, _ := strconv.ParseFloat(climateConfig.Values[17][startColIdx].(string), 64)
+	configTempHot, _ := strconv.ParseFloat(climateConfig.Values[18][startColIdx].(string), 64)
 
-	// compare temp readings and threshold to determine heating or cooling temps
-	// to use
-	config_temp_cold, _ := strconv.ParseFloat(climate_config.Values[17][1].(string), 64)
-	config_temp_hot, _ := strconv.ParseFloat(climate_config.Values[18][1].(string), 64)
+	if wdata["current"].(map[string]any)["temp"].(float64) < configTempCold {
+		// check if the specific day is marked as "skip"
+		if climateConfig.Values[dowIndex[0]][startColIdx+7] == "on" {
+			return
+		}
 
-	if wdata["current"].(map[string]any)["temp"].(float64) < config_temp_cold {
 		// get pre-heat preferences
-		d_temp, err = strconv.ParseFloat(climate_config.Values[dow_index[0]][1].(string), 64)
-		if err != nil {
-			return
-		}
-		p_temp, _ = strconv.ParseFloat(climate_config.Values[dow_index[0]][2].(string), 64)
-
-		seat_set, _ := strconv.Atoi(climate_config.Values[dow_index[0]][3].(string))
-		seats = append(seats, seat_set)
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[0]][4].(string))
-		seats = append(seats, seat_set)
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[0]][5].(string))
-		seats = append(seats, seat_set)
-		seats = append(seats, -1) // placeholder for index 3 as it's not assigned in the API
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[0]][6].(string))
-		seats = append(seats, seat_set)
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[0]][7].(string))
-		seats = append(seats, seat_set)
-
-		if climate_config.Values[dow_index[0]][9].(string) == "skip" {
-			return
-		} else {
-			stop_time = GetTodayTime(climate_config.Values[dow_index[0]][9].(string))
-		}
+		climatePreferences = getClimatePreferences(climateConfig, dowIndex[0], startColIdx)
 
 		mode = "heat"
-	} else if wdata["current"].(map[string]any)["temp"].(float64) > config_temp_hot {
+	} else if wdata["current"].(map[string]any)["temp"].(float64) > configTempHot {
+		if climateConfig.Values[dowIndex[1]][startColIdx+7] == "on" {
+			return
+		}
+
 		// get pre-cool preferences
-		d_temp, err = strconv.ParseFloat(climate_config.Values[dow_index[1]][1].(string), 64)
-		if err != nil {
-			return
-		}
-		p_temp, _ = strconv.ParseFloat(climate_config.Values[dow_index[1]][2].(string), 64)
-
-		seat_set, _ := strconv.Atoi(climate_config.Values[dow_index[1]][3].(string))
-		seats = append(seats, seat_set)
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[1]][4].(string))
-		seats = append(seats, seat_set)
-
-		if climate_config.Values[dow_index[1]][9].(string) == "skip" {
-			return
-		} else {
-			stop_time = GetTodayTime(climate_config.Values[dow_index[1]][9].(string))
-		}
+		climatePreferences = getClimatePreferences(climateConfig, dowIndex[1], startColIdx)
 
 		mode = "cool"
 	} else {
 		return // outside temp is within cold and hot thresholds so no preconditioning required; inside and outside car temp readings seem to be inaccurate until the HVAC runs
 	}
 
+	dTemp := climatePreferences["dTemp"].(float64)
+	pTemp := climatePreferences["pTemp"].(float64)
+	seats := climatePreferences["seats"].([]int)
+	stopTime := climatePreferences["stopTime"].(time.Time)
+
 	// no need to execute the car is not at primary location
-	data := GetVehicleData(common.EncryptedCfg.Vehicle.M3Vin)
+	data := GetVehicleData(vin)
 	if IsVehicleAtPrimary(data) {
 		// send command to start auto conditioning
-		StartPrecondition(common.EncryptedCfg.Vehicle.M3Vin)
+		StartPrecondition(vin)
 
 		// set driver and passenger temps
-		SetTemp(common.EncryptedCfg.Vehicle.M3Vin, d_temp, p_temp)
+		SetTemp(vin, dTemp, pTemp)
 
 		// set seat heater settings
 		for i := 0; i < len(seats); i++ {
@@ -152,107 +133,51 @@ func StartM3Precondition() {
 
 			switch mode {
 			case "heat":
-				SetSeatHeating(common.EncryptedCfg.Vehicle.M3Vin, i, seats[i])
+				SetSeatHeating(vin, i, seats[i])
 			case "cool":
-				SetSeatCooling(common.EncryptedCfg.Vehicle.M3Vin, i+1, seats[i])
+				SetSeatCooling(vin, i+1, seats[i])
 			}
 		}
 
 		// create crontab to stop preconditioning at preferred time later in the day
-		setupStopCron(common.EncryptedCfg.Vehicle.M3Vin, stop_time)
+		setupStopCron(vin, stopTime)
 	}
 }
 
-func StartMXPrecondition() {
-	// get configuration info
-	srv := GetGoogleSheetService()
-	climate_config, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:P22").Do()
-	if err != nil {
-		slog.Error("StartMXPrecondition(): srv.Spreadsheets.Values.Get(): " + err.Error())
-	}
-
-	// check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-	if climate_config.Values[19][10] == "on" {
-		return
-	}
-
-	// get local weather
-	wdata := common.GetCurrentWeather(common.EncryptedCfg.Vehicle.PrimaryLat, common.EncryptedCfg.Vehicle.PrimaryLng)
-
-	// get today's day of week to compare against Google Sheet temp preferences
-	// for that day
-	day_of_week := time.Now().Format("Monday")
-	dow_index := FindStringIn2DArray(climate_config.Values, day_of_week)
-	var d_temp float64
-	var p_temp float64
+// Extract climate configuration data out of Google Sheets.
+func getClimatePreferences(climateConfig *sheets.ValueRange, dowIndex, startColIdx int64) map[string]any {
+	var dTemp float64
+	var pTemp float64
 	var seats []int
-	var stop_time time.Time
+	var stopTime time.Time
 
-	// compare temp readings and threshold to determine heating or cooling temps
-	// to use
-	config_temp_cold, _ := strconv.ParseFloat(climate_config.Values[17][10].(string), 64)
-	config_temp_hot, _ := strconv.ParseFloat(climate_config.Values[18][10].(string), 64)
-
-	if wdata["current"].(map[string]any)["temp"].(float64) < config_temp_cold {
-		// get pre-heat preferences
-		d_temp, err = strconv.ParseFloat(climate_config.Values[dow_index[0]][10].(string), 64)
-		if err != nil {
-			return
-		}
-		p_temp, _ = strconv.ParseFloat(climate_config.Values[dow_index[0]][11].(string), 64)
-
-		seat_set, _ := strconv.Atoi(climate_config.Values[dow_index[0]][12].(string))
-		seats = append(seats, seat_set)
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[0]][13].(string))
-		seats = append(seats, seat_set)
-
-		if climate_config.Values[dow_index[0]][15].(string) == "skip" {
-			return
-		} else {
-			stop_time = GetTodayTime(climate_config.Values[dow_index[0]][15].(string))
-		}
-	} else if wdata["current"].(map[string]any)["temp"].(float64) > config_temp_hot {
-		// get pre-cool preferences
-		d_temp, err = strconv.ParseFloat(climate_config.Values[dow_index[1]][10].(string), 64)
-		if err != nil {
-			return
-		}
-		p_temp, _ = strconv.ParseFloat(climate_config.Values[dow_index[1]][11].(string), 64)
-
-		seat_set, _ := strconv.Atoi(climate_config.Values[dow_index[1]][12].(string))
-		seats = append(seats, seat_set)
-		seat_set, _ = strconv.Atoi(climate_config.Values[dow_index[1]][13].(string))
-		seats = append(seats, seat_set)
-
-		if climate_config.Values[dow_index[1]][15].(string) == "skip" {
-			return
-		} else {
-			stop_time = GetTodayTime(climate_config.Values[dow_index[1]][15].(string))
-		}
-	} else {
-		return // outside temp is within cold and hot thresholds so no preconditioning required; inside and outside car temp readings seem to be inaccurate until the HVAC runs
+	dTemp, err := strconv.ParseFloat(climateConfig.Values[dowIndex][startColIdx].(string), 64)
+	if err != nil {
+		return nil
 	}
+	pTemp, _ = strconv.ParseFloat(climateConfig.Values[dowIndex][startColIdx+1].(string), 64)
 
-	// no need to execute if the car is not at primary location
-	data := GetVehicleData(common.EncryptedCfg.Vehicle.MxVin)
-	if IsVehicleAtPrimary(data) {
-		// send command to start auto conditioning
-		StartPrecondition(common.EncryptedCfg.Vehicle.MxVin)
+	seatSet, _ := strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+2].(string))
+	seats = append(seats, seatSet)
+	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+3].(string))
+	seats = append(seats, seatSet)
+	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+4].(string))
+	seats = append(seats, seatSet)
+	seats = append(seats, -1) // placeholder for index 3 as it's not assigned in the API
+	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+5].(string))
+	seats = append(seats, seatSet)
+	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+6].(string))
+	seats = append(seats, seatSet)
 
-		// set driver and passenger temps
-		SetTemp(common.EncryptedCfg.Vehicle.MxVin, d_temp, p_temp)
+	stopTime = GetTodayTime(climateConfig.Values[dowIndex][startColIdx+8].(string))
 
-		// set seat heater settings
-		for i := 0; i < len(seats); i++ {
-			if i == 3 {
-				continue // # skip index 3 as it's not assigned in the API
-			}
-			SetSeatHeating(common.EncryptedCfg.Vehicle.MxVin, i, seats[i])
-		}
-
-		// create crontab to stop preconditioning at preferred time later in the day
-		setupStopCron(common.EncryptedCfg.Vehicle.MxVin, stop_time)
+	climatePreferences := map[string]any{
+		"dTemp":    dTemp,
+		"pTemp":    pTemp,
+		"seats":    seats,
+		"stopTime": stopTime,
 	}
+	return climatePreferences
 }
 
 // Sends command to stop vehicle preconditioning based on a previously scheduled
