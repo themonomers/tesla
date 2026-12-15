@@ -72,7 +72,7 @@ def notify_is_tesla_plugged_in():
         # get climate configuration info
         climate_config = service.spreadsheets().values().get(
           spreadsheetId=EV_SPREADSHEET_ID, 
-          range='Climate!A3:P22'
+          range='Climate!A3:S22'
         ).execute().get('values', [])
         service.close()
 
