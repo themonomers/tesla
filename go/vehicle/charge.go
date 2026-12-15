@@ -58,7 +58,7 @@ func NotifyIsTeslaPluggedIn() {
 	}
 
 	// get climate configuration info
-	climate_config, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:P22").Do()
+	climate_config, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:S22").Do()
 	if err != nil {
 		slog.Warn("Retry getting configuration info from Google Sheets: " + err.Error())
 		time.Sleep(WAIT_TIME * time.Second)
@@ -109,7 +109,7 @@ func NotifyIsTeslaPluggedIn() {
 		m3_climate_start_time = SetPrecondition(m3_data, climate_config.Values[19][1].(string), m3_climate_start_time)
 	}
 	if climate_config.Values[dow_index[0]][14].(string) != "skip" {
-		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][14].(string))
+		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][17].(string))
 		mx_climate_start_time = SetPrecondition(mx_data, climate_config.Values[19][10].(string), mx_climate_start_time)
 	}
 
