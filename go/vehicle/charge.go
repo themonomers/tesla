@@ -58,7 +58,7 @@ func NotifyIsTeslaPluggedIn() {
 	}
 
 	// get climate configuration info
-	climate_config, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:S22").Do()
+	climate_config, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:U22").Do()
 	if err != nil {
 		slog.Warn("Retry getting configuration info from Google Sheets: " + err.Error())
 		time.Sleep(WAIT_TIME * time.Second)
@@ -70,25 +70,12 @@ func NotifyIsTeslaPluggedIn() {
 	mx_data := GetVehicleData(common.EncryptedCfg.Vehicle.MxVin)
 
 	// send email notification if the car is not plugged in
-	charge_port_door_open := m3_data["response"].(map[string]any)["charge_state"].(map[string]any)["charge_port_door_open"].(bool)
-	battery_level := m3_data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_level"].(float64)
-	battery_range := m3_data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_range"].(float64)
-	sendPluggedInMessage("Model 3",
-		battery_level,
-		battery_range,
-		charge_port_door_open,
-		charge_config.Values[8][1],
+	sendPluggedInMessage(m3_data,
+		charge_config.Values[8][1].(string),
 		common.EncryptedCfg.Notification.Email1,
 		"")
-
-	charge_port_door_open = mx_data["response"].(map[string]any)["charge_state"].(map[string]any)["charge_port_door_open"].(bool)
-	battery_level = mx_data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_level"].(float64)
-	battery_range = mx_data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_range"].(float64)
-	sendPluggedInMessage("Model X",
-		battery_level,
-		battery_range,
-		charge_port_door_open,
-		charge_config.Values[8][2],
+	sendPluggedInMessage(mx_data,
+		charge_config.Values[8][2].(string),
 		common.EncryptedCfg.Notification.Email2,
 		common.EncryptedCfg.Notification.Email1)
 
@@ -104,25 +91,23 @@ func NotifyIsTeslaPluggedIn() {
 	m3_climate_start_time := time.Time{}
 	mx_climate_start_time := time.Time{}
 	dow_index = FindStringIn2DArray(climate_config.Values, day_of_week)
-	if climate_config.Values[dow_index[0]][8].(string) != "skip" {
-		m3_climate_start_time = GetTomorrowTime(climate_config.Values[dow_index[0]][8].(string))
+	if climate_config.Values[dow_index[0]][9].(string) != "skip" {
+		m3_climate_start_time = GetTomorrowTime(climate_config.Values[dow_index[0]][9].(string))
 		m3_climate_start_time = SetPrecondition(m3_data, climate_config.Values[19][1].(string), m3_climate_start_time)
 	}
-	if climate_config.Values[dow_index[0]][14].(string) != "skip" {
-		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][17].(string))
+	if climate_config.Values[dow_index[0]][19].(string) != "skip" {
+		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][19].(string))
 		mx_climate_start_time = SetPrecondition(mx_data, climate_config.Values[19][10].(string), mx_climate_start_time)
 	}
 
 	// send email notification if either charging or preconditioning is scheduled
-	sendScheduledChargeMessage("Model 3",
-		m3_data,
+	sendScheduledChargeMessage(m3_data,
 		m3_charge_start_time,
 		m3_target_finish_time,
 		m3_climate_start_time,
 		common.EncryptedCfg.Notification.Email1,
 		"")
-	sendScheduledChargeMessage("Model X",
-		mx_data,
+	sendScheduledChargeMessage(mx_data,
 		mx_charge_start_time,
 		mx_target_finish_time,
 		mx_climate_start_time,
@@ -132,6 +117,18 @@ func NotifyIsTeslaPluggedIn() {
 	// check tire pressure and send webhook notification if low
 	checkTirePressure(m3_data)
 	checkTirePressure(mx_data)
+}
+
+func getCarType(data map[string]any) string {
+	car := "model"
+	carType := data["response"].(map[string]any)["vehicle_config"].(map[string]any)["car_type"].(string)
+
+	// Trim "model" (case-insensitive) and format the remaining character(s)
+	if suffix, ok := strings.CutPrefix(strings.ToLower(carType), car); ok && suffix != "" {
+		return strings.ToUpper(car[:1]) + car[1:] + " " + strings.ToUpper(strings.TrimSpace(suffix))
+	}
+
+	return ""
 }
 
 // Schedule vehicle charging based on start time.  Assumes
@@ -166,15 +163,13 @@ func ChargeEarliest() {
 		confirm, _ = reader.ReadString('\n')
 		confirm = strings.TrimSuffix(confirm, "\n")
 		if confirm == "y" {
-			sendScheduledChargeMessage("Model 3",
-				m3_data,
+			sendScheduledChargeMessage(m3_data,
 				m3_start_time,
 				m3_finish_time,
 				time.Time{},
 				common.EncryptedCfg.Notification.Email1,
 				"")
-			sendScheduledChargeMessage("Model X",
-				mx_data,
+			sendScheduledChargeMessage(mx_data,
 				mx_start_time,
 				mx_finish_time,
 				time.Time{},
@@ -640,28 +635,33 @@ func calculateMilesNeeded(m3_data, mx_data map[string]any) map[string]float64 {
 }
 
 // Email message to notify if a car is not plugged in with range info.
-func sendPluggedInMessage(vehicle string, battery_level float64, battery_range float64, charge_port_door_open bool, notify any, to string, cc string) {
-	// check if email notification is set to "on" first
-	if notify == "on" {
-		// send an email if the charge port door is not open, i.e. not plugged in
-		if !charge_port_door_open {
-			message := "Your car is not plugged in.  \n\nCurrent battery level is " +
-				strconv.FormatFloat(battery_level, 'f', -1, 64) +
-				"%, " +
-				strconv.FormatFloat(battery_range, 'f', -1, 64) +
-				" estimated miles.  \n\n-Your " + vehicle
-			SendEmail(to,
-				"Please Plug In Your "+vehicle,
-				message,
-				cc)
-		}
+func sendPluggedInMessage(data map[string]any, notify, to, cc string) {
+	// check if email notification is set to "on" and send an email if the
+	// vehicle is not plugged in
+	if notify == "on" &&
+		data["response"].(map[string]any)["charge_state"].(map[string]any)["charging_state"].(string) == "Disconnected" {
+
+		battery_level := data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_level"].(float64)
+		battery_range := data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_range"].(float64)
+		vehicle := getCarType(data)
+
+		message := "Your car is not plugged in.  \n\nCurrent battery level is " +
+			strconv.FormatFloat(battery_level, 'f', -1, 64) +
+			"%, " +
+			strconv.FormatFloat(battery_range, 'f', -1, 64) +
+			" estimated miles.  \n\n-Your " + vehicle
+		SendEmail(to,
+			"Please Plug In Your "+vehicle,
+			message,
+			cc)
 	}
 }
 
 // Email message to notify when a car is scheduled for charging and/or preconditioning with range info.
-func sendScheduledChargeMessage(vehicle string, data map[string]any, charge_start_time time.Time, finish_time time.Time, climate_start_time time.Time, to string, cc string) {
+func sendScheduledChargeMessage(data map[string]any, charge_start_time, finish_time, climate_start_time time.Time, to, cc string) {
 	var message string
 	var subject string
+	vehicle := getCarType(data)
 
 	if !charge_start_time.IsZero() {
 		message = "The " + vehicle + " is set to charge at " +
@@ -672,7 +672,7 @@ func sendScheduledChargeMessage(vehicle string, data map[string]any, charge_star
 			strconv.FormatFloat((data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_range"].(float64)/
 				data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_level"].(float64)*
 				data["response"].(map[string]any)["charge_state"].(map[string]any)["charge_limit_soc"].(float64)), 'f', 0, 64) + " miles of estimated range.  " +
-			"The Model 3 is currently at " +
+			"The " + vehicle + " is currently at " +
 			strconv.FormatFloat(data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_level"].(float64), 'f', 0, 64) + "%, " +
 			strconv.FormatFloat(data["response"].(map[string]any)["charge_state"].(map[string]any)["battery_range"].(float64), 'f', 0, 64) + " miles of estimated range.\n\n"
 	}

@@ -126,10 +126,17 @@ func SetTemp(vin string, d_temp float64, p_temp float64) *http.Response {
 //	2: medium
 //	3: high
 func SetSeatHeating(vin string, seat int, setting int) *http.Response {
-	payload, _ := json.Marshal(map[string]any{
-		"seat_position": seat,
-		"level":         setting,
-	})
+	data := map[string]any{
+		"level": setting,
+	}
+
+	if vin == common.EncryptedCfg.Vehicle.MxVin {
+		data["heater"] = seat
+	} else {
+		data["seat_position"] = seat
+	}
+
+	payload, _ := json.Marshal(data)
 
 	return SendPost(getUrl(vin, "remote_seat_heater_request"), payload)
 }
@@ -166,8 +173,8 @@ func SetSeatCooling(vin string, seat int, setting int) *http.Response {
 //	2: front right
 func SetSeatClimateAuto(vin string, enable bool, seat int) *http.Response {
 	payload, _ := json.Marshal(map[string]any{
-		"auto_climate_on":    enable,
 		"auto_seat_position": seat,
+		"auto_climate_on":    enable,
 	})
 
 	return SendPost(getUrl(vin, "remote_auto_seat_climate_request"), payload)
@@ -184,6 +191,33 @@ func SetSteeringWheelHeating(vin string, enable bool) *http.Response {
 	})
 
 	return SendPost(getUrl(vin, "remote_steering_wheel_heater_request"), payload)
+}
+
+// Sets steering wheel heat level. Requires preconditioning or climate
+// keeper to be on.
+//
+// setting:  0: off
+//
+//	1: low
+//	3: high
+func SetSteeringWheelHeatingLevel(vin string, setting int) *http.Response {
+	payload, _ := json.Marshal(map[string]any{
+		"level": setting,
+	})
+
+	return SendPost(getUrl(vin, "remote_steering_wheel_heat_level_request"), payload)
+}
+
+// Sets automatic steering wheel heating on/off. Requires preconditioning
+// or climate keeper to be on.
+//
+// enable:  True/False (on/off)
+func SetSteeringWheelHeatingAuto(vin string, enable bool) *http.Response {
+	payload, _ := json.Marshal(map[string]any{
+		"on": enable,
+	})
+
+	return SendPost(getUrl(vin, "remote_auto_steering_wheel_heat_climate_request"), payload)
 }
 
 // Function to start vehicle preconditioning.

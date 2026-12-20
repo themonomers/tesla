@@ -73,7 +73,7 @@ def notify_is_tesla_plugged_in():
         # get climate configuration info
         climate_config = service.spreadsheets().values().get(
           spreadsheetId=EV_SPREADSHEET_ID, 
-          range='Climate!A3:S22'
+          range='Climate!A3:U22'
         ).execute().get('values', [])
         service.close()
 
@@ -131,11 +131,11 @@ def notify_is_tesla_plugged_in():
     m3_climate_start_time = None
     mx_climate_start_time = None
     dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
-    if climate_config[dow_index[0]][8] != CLIMATE_PRECONDITION_DAY_SKIP:
-      m3_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][8])
+    if climate_config[dow_index[0]][9] != CLIMATE_PRECONDITION_DAY_SKIP:
+      m3_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][9])
       m3_climate_start_time = set_precondition(m3_data, climate_config[19][1], m3_climate_start_time)
-    if climate_config[dow_index[0]][17] != CLIMATE_PRECONDITION_DAY_SKIP:
-      mx_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][17])
+    if climate_config[dow_index[0]][19] != CLIMATE_PRECONDITION_DAY_SKIP:
+      mx_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][19])
       mx_climate_start_time = set_precondition(mx_data, climate_config[19][10], mx_climate_start_time)
 
     # send email notification if either charging or preconditioning is scheduled

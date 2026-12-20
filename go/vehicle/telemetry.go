@@ -14,18 +14,15 @@ var TELEMETRY_SHEET_NAME = "Telemetry"
 var SHEET_PASTE_TYPE = "PASTE_NORMAL"
 
 func WriteVehicleTelemetry() {
-	writeVehicleTelemetry("Model 3", "A", 2)
-	writeVehicleTelemetry("Model X", "V", 23)
+	writeVehicleTelemetry(common.EncryptedCfg.Vehicle.M3Vin, "A", 2)
+	writeVehicleTelemetry(common.EncryptedCfg.Vehicle.MxVin, "V", 23)
 }
 
 // Contains functions to read/write the vehicle's data, e.g. mileage,
 // efficiency, etc. into a Google Sheet for tracking, analysis, and graphs.
-func writeVehicleTelemetry(vehicle, startLetter string, startColIdx int64) {
+func writeVehicleTelemetry(vin, startLetter string, startColIdx int64) {
 	// get rollup of vehicle data
-	data := GetVehicleData(common.EncryptedCfg.Vehicle.MxVin)
-	if vehicle == "Model 3" {
-		data = GetVehicleData(common.EncryptedCfg.Vehicle.M3Vin)
-	}
+	data := GetVehicleData(vin)
 
 	startIndex := alphaToInt(startLetter)
 
@@ -184,14 +181,15 @@ func writeVehicleTelemetry(vehicle, startLetter string, startColIdx int64) {
 	srv := GetGoogleSheetService()
 	_, err := srv.Spreadsheets.Values.BatchUpdate(common.EncryptedCfg.Google.EvSpreadsheetId, inputs).Do()
 	if err != nil {
-		slog.Error("WriteVehicleTelemetry(" + vehicle + "): srv.Spreadsheets.Values.BatchUpdate(): " + err.Error())
+		slog.Error("WriteVehicleTelemetry(" + vin + "): srv.Spreadsheets.Values.BatchUpdate(): " + err.Error())
 	}
 	_, err = srv.Spreadsheets.BatchUpdate(common.EncryptedCfg.Google.EvSpreadsheetId, &sheets.BatchUpdateSpreadsheetRequest{Requests: request}).Do()
 	if err != nil {
-		slog.Error("WriteVehicleTelemetry(" + vehicle + "): srv.Spreadsheets.BatchUpdate(): " + err.Error())
+		slog.Error("WriteVehicleTelemetry(" + vin + "): srv.Spreadsheets.BatchUpdate(): " + err.Error())
 	}
 
 	// send email notification
+	vehicle := getCarType(data)
 	message := vehicle + " telemetry successfully logged on " +
 		time.Now().Format("January 2, 2006 15:04:05") +
 		"."

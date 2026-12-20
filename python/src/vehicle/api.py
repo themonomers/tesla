@@ -162,8 +162,13 @@ def set_temp(vin, d_temp, p_temp):
 # seat:  0: front left
 #        1: front right
 #        2: rear left
+#        3: rear left back
 #        4: rear center
 #        5: rear right
+#        6: rear right back
+#        7: third row left
+#        8: third row right
+
 # setting:  0: off
 #           1: low
 #           2: medium
@@ -173,7 +178,7 @@ def set_temp(vin, d_temp, p_temp):
 ##
 def set_seat_heating(vin, seat, setting):
   payload = {
-    'seat_position': seat,
+    ('heater' if vin == MX_VIN else 'seat_position'): seat,
     'level': setting
   }
 
@@ -213,8 +218,8 @@ def set_seat_cooling(vin, seat, setting):
 ##
 def set_seat_climate_auto(vin, enable, seat):
   payload = {
-    'auto_climate_on': enable,
-    'auto_seat_position': seat
+    'auto_seat_position': seat,
+    'auto_climate_on': enable
   }
 
   return send_post(get_url(vin, 'remote_auto_seat_climate_request'), payload)
@@ -235,6 +240,40 @@ def set_steering_wheel_heating(vin, enable):
   }
 
   return send_post(get_url(vin, 'remote_steering_wheel_heater_request'), payload)
+
+
+##
+# Sets steering wheel heat level. Requires preconditioning or climate 
+# keeper to be on.
+#
+# setting:  0: off
+#           1: low
+#           3: high
+#
+# author: mjhwa@yahoo.com
+##
+def set_steering_wheel_heating_level(vin, setting):
+  payload = {
+    'level': setting
+  }
+
+  return send_post(get_url(vin, 'remote_steering_wheel_heat_level_request'), payload)
+
+
+##
+# Sets automatic steering wheel heating on/off. Requires preconditioning 
+# or climate keeper to be on.
+#
+# enable:  True/False (on/off)
+#
+# author: mjhwa@yahoo.com
+##
+def set_steering_wheel_heating_auto(vin, enable):
+  payload = {
+    'on': enable
+  }
+
+  return send_post(get_url(vin, 'remote_auto_steering_wheel_heat_climate_request'), payload)
 
 
 ##

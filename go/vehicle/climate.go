@@ -50,7 +50,7 @@ func StartM3Precondition() {
 }
 
 func StartMXPrecondition() {
-	startPrecondition(common.EncryptedCfg.Vehicle.MxVin, 10)
+	startPrecondition(common.EncryptedCfg.Vehicle.MxVin, 11)
 }
 
 // Checks a Google Sheet for heating and cooling preferences and sends a command
@@ -65,7 +65,7 @@ func StartMXPrecondition() {
 func startPrecondition(vin string, startColIdx int64) {
 	// get configuration info
 	srv := GetGoogleSheetService()
-	climateConfig, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:S22").Do()
+	climateConfig, err := srv.Spreadsheets.Values.Get(common.EncryptedCfg.Google.EvSpreadsheetId, "Climate!A3:U22").Do()
 	if err != nil {
 		slog.Error("startPrecondition(): srv.Spreadsheets.Values.Get(): " + err.Error())
 	}
@@ -90,7 +90,7 @@ func startPrecondition(vin string, startColIdx int64) {
 
 	if wdata["current"].(map[string]any)["temp"].(float64) < configTempCold {
 		// check if the specific day is marked as "skip"
-		if climateConfig.Values[dowIndex[0]][startColIdx+7] == "on" {
+		if climateConfig.Values[dowIndex[0]][startColIdx+8] == "skip" {
 			return
 		}
 
@@ -99,7 +99,7 @@ func startPrecondition(vin string, startColIdx int64) {
 
 		mode = "heat"
 	} else if wdata["current"].(map[string]any)["temp"].(float64) > configTempHot {
-		if climateConfig.Values[dowIndex[1]][startColIdx+7] == "on" {
+		if climateConfig.Values[dowIndex[1]][startColIdx+8] == "skip" {
 			return
 		}
 
@@ -113,7 +113,8 @@ func startPrecondition(vin string, startColIdx int64) {
 
 	dTemp := climatePreferences["dTemp"].(float64)
 	pTemp := climatePreferences["pTemp"].(float64)
-	seats := climatePreferences["seats"].([]int)
+	seatsClimateLevel := climatePreferences["seatsClimateLevel"].([]any)
+	steeringWheelHeatingLevel := climatePreferences["steeringWheelHeatingLevel"].(string)
 	stopTime := climatePreferences["stopTime"].(time.Time)
 
 	// no need to execute the car is not at primary location
@@ -125,17 +126,33 @@ func startPrecondition(vin string, startColIdx int64) {
 		// set driver and passenger temps
 		SetTemp(vin, dTemp, pTemp)
 
-		// set seat heater settings
-		for i := 0; i < len(seats); i++ {
-			if i == 3 {
-				continue // # skip index 3 as it's not assigned in the API
+		// set seat heating or cooling
+		for i := 0; i < len(seatsClimateLevel); i++ {
+			if i == 3 || seatsClimateLevel[i] == nil || seatsClimateLevel[i] == "" {
+				continue // skip seat 3 as it's not used in the Google Sheet and skip any blank cells
 			}
 
-			switch mode {
-			case "heat":
-				SetSeatHeating(vin, i, seats[i])
-			case "cool":
-				SetSeatCooling(vin, i+1, seats[i])
+			if seatsClimateLevel[i].(string) == "auto" {
+				SetSeatClimateAuto(vin, true, i+1)
+			} else {
+				switch mode {
+				case "heat":
+					SetSeatHeating(vin, i, seatsClimateLevel[i].(int))
+				case "cool":
+					SetSeatCooling(vin, i+1, seatsClimateLevel[i].(int))
+				}
+			}
+		}
+
+		// set steering wheel heating
+		if steeringWheelHeatingLevel != "" {
+			if steeringWheelHeatingLevel == "auto" {
+				SetSteeringWheelHeating(vin, true)
+				SetSteeringWheelHeatingAuto(vin, true)
+			} else {
+				SetSteeringWheelHeating(vin, true)
+				level, _ := strconv.Atoi(steeringWheelHeatingLevel)
+				SetSteeringWheelHeatingLevel(vin, level)
 			}
 		}
 
@@ -148,7 +165,8 @@ func startPrecondition(vin string, startColIdx int64) {
 func getClimatePreferences(climateConfig *sheets.ValueRange, dowIndex, startColIdx int64) map[string]any {
 	var dTemp float64
 	var pTemp float64
-	var seats []int
+	var seatsClimateLevel []any
+	var steeringWheelHeatingLevel string
 	var stopTime time.Time
 
 	dTemp, err := strconv.ParseFloat(climateConfig.Values[dowIndex][startColIdx].(string), 64)
@@ -157,25 +175,23 @@ func getClimatePreferences(climateConfig *sheets.ValueRange, dowIndex, startColI
 	}
 	pTemp, _ = strconv.ParseFloat(climateConfig.Values[dowIndex][startColIdx+1].(string), 64)
 
-	seatSet, _ := strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+2].(string))
-	seats = append(seats, seatSet)
-	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+3].(string))
-	seats = append(seats, seatSet)
-	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+4].(string))
-	seats = append(seats, seatSet)
-	seats = append(seats, -1) // placeholder for index 3 as it's not assigned in the API
-	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+5].(string))
-	seats = append(seats, seatSet)
-	seatSet, _ = strconv.Atoi(climateConfig.Values[dowIndex][startColIdx+6].(string))
-	seats = append(seats, seatSet)
+	seatsClimateLevel = append(seatsClimateLevel, climateConfig.Values[dowIndex][startColIdx+2].(string))
+	seatsClimateLevel = append(seatsClimateLevel, climateConfig.Values[dowIndex][startColIdx+3].(string))
+	seatsClimateLevel = append(seatsClimateLevel, climateConfig.Values[dowIndex][startColIdx+4].(string))
+	seatsClimateLevel = append(seatsClimateLevel, -1) // placeholder for index 3 as it's not assigned in the API
+	seatsClimateLevel = append(seatsClimateLevel, climateConfig.Values[dowIndex][startColIdx+5].(string))
+	seatsClimateLevel = append(seatsClimateLevel, climateConfig.Values[dowIndex][startColIdx+6].(string))
 
-	stopTime = GetTodayTime(climateConfig.Values[dowIndex][startColIdx+8].(string))
+	steeringWheelHeatingLevel = climateConfig.Values[dowIndex][startColIdx+7].(string)
+
+	stopTime = GetTodayTime(climateConfig.Values[dowIndex][startColIdx+9].(string))
 
 	climatePreferences := map[string]any{
-		"dTemp":    dTemp,
-		"pTemp":    pTemp,
-		"seats":    seats,
-		"stopTime": stopTime,
+		"dTemp":                     dTemp,
+		"pTemp":                     pTemp,
+		"seatsClimateLevel":         seatsClimateLevel,
+		"steeringWheelHeatingLevel": steeringWheelHeatingLevel,
+		"stopTime":                  stopTime,
 	}
 	return climatePreferences
 }

@@ -6,7 +6,11 @@ from vehicle.api import (
   get_vehicle_data, 
   set_temp, 
   set_seat_heating, 
-  set_seat_cooling
+  set_seat_cooling,
+  set_seat_climate_auto,
+  set_steering_wheel_heating,
+  set_steering_wheel_heating_level,
+  set_steering_wheel_heating_auto
 )
 from common.googleutil import get_google_sheet_service
 from common.utilities import (
@@ -74,7 +78,7 @@ def start_m3_precondition():
 
 
 def start_mx_precondition():
-  start_precondition(MX_VIN, 10)
+  start_precondition(MX_VIN, 11)
 
 
 ##
@@ -96,7 +100,7 @@ def start_precondition(vin, start_col_idx):
     service = get_google_sheet_service()
     climate_config = service.spreadsheets().values().get(
       spreadsheetId=EV_SPREADSHEET_ID, 
-      range='Climate!A3:S22'
+      range='Climate!A3:U22'
     ).execute().get('values', [])
     service.close()
 
@@ -117,14 +121,14 @@ def start_precondition(vin, start_col_idx):
     mode = ''
     if wdata['current']['temp'] < float(climate_config[17][start_col_idx]):
       # check if the specific day is marked as "skip"
-      if climate_config[dow_index[0]][start_col_idx + 7] == CLIMATE_PRECONDITION_DAY_SKIP: return
+      if climate_config[dow_index[0]][start_col_idx + 8] == CLIMATE_PRECONDITION_DAY_SKIP: return
 
       # get pre-heat preferences  
       climate_preferences = get_climate_preferences(climate_config, dow_index[0], start_col_idx)
 
       mode = CLIMATE_MODE_HEAT
     elif wdata['current']['temp'] > float(climate_config[18][start_col_idx]):
-      if climate_config[dow_index[1]][start_col_idx + 7] == CLIMATE_PRECONDITION_DAY_SKIP: return
+      if climate_config[dow_index[1]][start_col_idx + 8] == CLIMATE_PRECONDITION_DAY_SKIP: return
 
       # get pre-cool preferences
       climate_preferences = get_climate_preferences(climate_config, dow_index[1], start_col_idx)
@@ -135,11 +139,13 @@ def start_precondition(vin, start_col_idx):
 
     d_temp = climate_preferences['d_temp']
     p_temp = climate_preferences['p_temp']
-    seats = climate_preferences['seats']
+    seats_climate_level = climate_preferences['seats_climate_level']
+    steering_wheel_heating_level = climate_preferences['steering_wheel_heating_level']
     stop_time = climate_preferences['stop_time']
     log().debug('d_temp: %s', d_temp)
     log().debug('p_temp: %s', p_temp)
-    log().debug('seats: %s', seats)
+    log().debug('seats_climate_level: %s', seats_climate_level)
+    log().debug('steering_wheel_heating_level: %s', steering_wheel_heating_level)
     log().debug('stop_time: %s', stop_time)
 
     # no need to execute if the car is not at primary location
@@ -161,15 +167,27 @@ def start_precondition(vin, start_col_idx):
       # set driver and passenger temps
       set_temp(vin, d_temp, p_temp)
       
-      # set seat heater settings
-      for index, item in enumerate(seats):
-        if index == 3:
-          continue # skip index 3 as it's not assigned in the API
+      # set seat heating or cooling
+      for seat, level in enumerate(seats_climate_level):
+        if seat == 3 or not level:
+          continue # skip seat 3 as it's not used in the Google Sheet and skip any blank cells
 
-        if mode == CLIMATE_MODE_HEAT:
-          set_seat_heating(vin, int(index), int(item))
+        if level == 'auto':
+          set_seat_climate_auto(vin, True, int(seat + 1))
         else:
-          set_seat_cooling(vin, int(index + 1), int(item))
+          if mode == CLIMATE_MODE_HEAT:
+            set_seat_heating(vin, int(seat), int(level))
+          else:
+            set_seat_cooling(vin, int(seat + 1), int(level))
+
+      # set steering wheel heating 
+      if steering_wheel_heating_level:
+        if steering_wheel_heating_level == 'auto':
+          set_steering_wheel_heating(vin, True)
+          set_steering_wheel_heating_auto(vin, True)
+        else:
+          set_steering_wheel_heating(vin, True)
+          set_steering_wheel_heating_level(vin, steering_wheel_heating_level)
 
       # create crontab to stop preconditioning at preferred time later in the day
       setup_stop_cron(vin, stop_time)
@@ -185,7 +203,8 @@ def start_precondition(vin, start_col_idx):
 def get_climate_preferences(climate_config, dow_index, start_col_idx):
   d_temp = 0
   p_temp = 0
-  seats = []
+  seats_climate_level = []
+  steering_wheel_heating_level = ''
   stop_time = ''
 
   try:
@@ -194,19 +213,22 @@ def get_climate_preferences(climate_config, dow_index, start_col_idx):
   except ValueError:
     return
 
-  seats.append(climate_config[dow_index][start_col_idx + 2])
-  seats.append(climate_config[dow_index][start_col_idx + 3])
-  seats.append(climate_config[dow_index][start_col_idx + 4])
-  seats.append(-1) # placeholder for index 3 as it's not assigned in the API
-  seats.append(climate_config[dow_index][start_col_idx + 5])
-  seats.append(climate_config[dow_index][start_col_idx + 6])
+  seats_climate_level.append(climate_config[dow_index][start_col_idx + 2])
+  seats_climate_level.append(climate_config[dow_index][start_col_idx + 3])
+  seats_climate_level.append(climate_config[dow_index][start_col_idx + 4])
+  seats_climate_level.append(-1) # placeholder for index 3 as it's not used in the Google Sheet
+  seats_climate_level.append(climate_config[dow_index][start_col_idx + 5])
+  seats_climate_level.append(climate_config[dow_index][start_col_idx + 6])
 
-  stop_time = get_today_time(climate_config[dow_index][start_col_idx + 8])  
+  steering_wheel_heating_level = climate_config[dow_index][start_col_idx + 7]
+
+  stop_time = get_today_time(climate_config[dow_index][start_col_idx + 9])  
 
   climate_preferences = {
     'd_temp': d_temp,
     'p_temp': p_temp,
-    'seats': seats,
+    'seats_climate_level': seats_climate_level,
+    'steering_wheel_heating_level': steering_wheel_heating_level,
     'stop_time': stop_time
   }
 
