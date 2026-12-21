@@ -34,7 +34,7 @@ from common.constants import (
 )
 from datetime import datetime
 
-CLIMATE_ECO_MODE_ON = 'on'
+CLIMATE_ECO_MODE_OFF = 'off'
 CLIMATE_MODE_HEAT = 'heat'
 CLIMATE_MODE_COOL = 'cool'
 
@@ -56,7 +56,7 @@ def set_precondition(data, eco_mode, start_time):
 
   # check if eco mode is off first so we don't have to even call the 
   # Tesla API if we don't have to
-  if eco_mode != CLIMATE_ECO_MODE_ON:
+  if eco_mode == CLIMATE_ECO_MODE_OFF:
     # check if the car is with 0.25 miles of the primary location
     if is_vehicle_at_primary(data):
       # create precondition start crontab at preferred time tomorrow
@@ -104,8 +104,8 @@ def start_precondition(vin, start_col_idx):
     ).execute().get('values', [])
     service.close()
 
-    # check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-    if climate_config[19][start_col_idx] == CLIMATE_ECO_MODE_ON: return
+    # check if eco mode is off first so we don't have to even call the Tesla API if we don't have to
+    if climate_config[19][start_col_idx] != CLIMATE_ECO_MODE_OFF: return
 
     # get today's day of week to compare against Google Sheet climate preferences for that day
     day_of_week = datetime.today().strftime('%A')
