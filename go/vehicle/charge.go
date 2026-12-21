@@ -97,7 +97,7 @@ func NotifyIsTeslaPluggedIn() {
 	}
 	if climate_config.Values[dow_index[0]][19].(string) != "skip" {
 		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][19].(string))
-		mx_climate_start_time = SetPrecondition(mx_data, climate_config.Values[19][10].(string), mx_climate_start_time)
+		mx_climate_start_time = SetPrecondition(mx_data, climate_config.Values[19][11].(string), mx_climate_start_time)
 	}
 
 	// send email notification if either charging or preconditioning is scheduled

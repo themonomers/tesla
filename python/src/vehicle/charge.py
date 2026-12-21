@@ -136,7 +136,7 @@ def notify_is_tesla_plugged_in():
       m3_climate_start_time = set_precondition(m3_data, climate_config[19][1], m3_climate_start_time)
     if climate_config[dow_index[0]][19] != CLIMATE_PRECONDITION_DAY_SKIP:
       mx_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][19])
-      mx_climate_start_time = set_precondition(mx_data, climate_config[19][10], mx_climate_start_time)
+      mx_climate_start_time = set_precondition(mx_data, climate_config[19][11], mx_climate_start_time)
 
     # send email notification if either charging or preconditioning is scheduled
     send_scheduled_charge_message(
