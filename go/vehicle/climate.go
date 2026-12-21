@@ -137,7 +137,11 @@ func startPrecondition(vin string, startColIdx int64) {
 			} else {
 				switch mode {
 				case "heat":
-					SetSeatHeating(vin, i, seatsClimateLevel[i].(int))
+					if vin == common.EncryptedCfg.Vehicle.MxVin {
+						SetSeatHeating(vin, i, seatsClimateLevel[i].(int), true)
+					} else {
+						SetSeatHeating(vin, i, seatsClimateLevel[i].(int), false)
+					}
 				case "cool":
 					SetSeatCooling(vin, i+1, seatsClimateLevel[i].(int))
 				}

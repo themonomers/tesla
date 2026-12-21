@@ -176,9 +176,9 @@ def set_temp(vin, d_temp, p_temp):
 #
 # author: mjhwa@yahoo.com
 ##
-def set_seat_heating(vin, seat, setting):
+def set_seat_heating(vin, seat, setting, legacy=False):
   payload = {
-    ('heater' if vin == MX_VIN else 'seat_position'): seat,
+    ('heater' if legacy else 'seat_position'): seat,
     'level': setting
   }
 

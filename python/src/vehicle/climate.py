@@ -175,9 +175,11 @@ def start_precondition(vin, start_col_idx):
         if level == 'auto':
           set_seat_climate_auto(vin, True, int(seat + 1))
         else:
-          if mode == CLIMATE_MODE_HEAT:
+          if mode == CLIMATE_MODE_HEAT and vin == M3_VIN:
             set_seat_heating(vin, int(seat), int(level))
-          else:
+          elif mode == CLIMATE_MODE_HEAT and vin == MX_VIN:
+            set_seat_heating(vin, int(seat), int(level), True)
+          elif mode == CLIMATE_MODE_COOL:
             set_seat_cooling(vin, int(seat + 1), int(level))
 
       # set steering wheel heating 

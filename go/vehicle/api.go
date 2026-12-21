@@ -125,18 +125,16 @@ func SetTemp(vin string, d_temp float64, p_temp float64) *http.Response {
 //	1: low
 //	2: medium
 //	3: high
-func SetSeatHeating(vin string, seat int, setting int) *http.Response {
-	data := map[string]any{
-		"level": setting,
+func SetSeatHeating(vin string, seat, setting int, legacy bool) *http.Response {
+	key := "seat_position"
+	if legacy {
+		key = "heater"
 	}
 
-	if vin == common.EncryptedCfg.Vehicle.MxVin {
-		data["heater"] = seat
-	} else {
-		data["seat_position"] = seat
-	}
-
-	payload, _ := json.Marshal(data)
+	payload, _ := json.Marshal(map[string]any{
+		key:       seat,
+		"setting": setting,
+	})
 
 	return SendPost(getUrl(vin, "remote_seat_heater_request"), payload)
 }
