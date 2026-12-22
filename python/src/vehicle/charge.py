@@ -83,28 +83,21 @@ def notify_is_tesla_plugged_in():
         time.sleep(WAIT_TIME)
 
     # get all vehicle data to avoid repeat API calls
-    while True:
-      m3_data = get_vehicle_data(M3_VIN)
+    vehicle_data = {}
+    for vin in (M3_VIN, MX_VIN):
+      while True:
+        data = get_vehicle_data(vin)
+        if any(x is None for x in get_check_list(data)):
+          log().warning('Retry notify_is_tesla_plugged_in(), get_vehicle_data(%s) '
+                        'returned None for one or more elements: %s', vin, data)
+          time.sleep(WAIT_TIME)
+          continue
+        
+        vehicle_data[vin] = data
+        break
 
-      # check for missing data and retry
-      if any(x is None for x in get_check_list(m3_data)):
-        log().warning('Retry notify_is_tesla_plugged_in(), get_vehicle_data(%s) '
-                      'returned None for one or more elements: %s', M3_VIN, m3_data)
-        time.sleep(WAIT_TIME)
-        continue
-
-      break
-
-    while True:
-      mx_data = get_vehicle_data(MX_VIN)
-
-      if any(x is None for x in get_check_list(mx_data)):
-        log().warning('Retry notify_is_tesla_plugged_in(), get_vehicle_data(%s) '
-                      'returned None for one or more elements: %s', MX_VIN, mx_data)
-        time.sleep(WAIT_TIME)
-        continue
-
-      break
+    m3_data = vehicle_data[M3_VIN]
+    mx_data = vehicle_data[MX_VIN]
 
     # send email notification if the car is not plugged in
     send_plugged_in_message(

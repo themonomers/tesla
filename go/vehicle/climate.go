@@ -3,6 +3,7 @@ package vehicle
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -118,7 +119,23 @@ func startPrecondition(vin string, startColIdx int64) {
 	stopTime := climatePreferences["stopTime"].(time.Time)
 
 	// no need to execute the car is not at primary location
-	data := GetVehicleData(vin)
+	var data map[string]any
+	for {
+		data = GetVehicleData(vin)
+
+		if slices.Contains(getCheckListForClimate(data), nil) {
+			slog.Warn(
+				"Retry startPrecondition(), GetVehicleData() returned nil for one or more elements",
+				"vin", vin,
+				"data", data,
+			)
+			time.Sleep(WAIT_TIME * time.Second)
+			continue
+		}
+
+		break
+	}
+
 	if IsVehicleAtPrimary(data) {
 		// send command to start auto conditioning
 		StartPrecondition(vin)
@@ -227,4 +244,17 @@ func setupStopCron(vin string, stop_time time.Time) {
 		stop_time.Hour(),
 		stop_time.Day(),
 		int(stop_time.Month()))
+}
+
+// List of data points to check for missing data in the vehicle response.
+func getCheckListForClimate(data map[string]any) []any {
+	response := GetSubMap(data, "response")
+	driveState := GetSubMap(response, "drive_state")
+
+	return []any{
+		response["vin"],
+		driveState["latitude"],
+		driveState["longitude"],
+		driveState["shift_state"],
+	}
 }

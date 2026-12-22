@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ var FindStringIn2DArray = common.FindStringIn2DArray
 var GetGoogleSheetService = common.GetGoogleSheetService
 var SendEmail = common.SendEmail
 var GetInLineSub = common.GetInLineSub
+var GetSubMap = common.GetSubMap
 
 type Range struct {
 	Start time.Time
@@ -66,15 +68,40 @@ func NotifyIsTeslaPluggedIn() {
 	}
 
 	// get all vehicle data to avoid repeat API calls
-	m3_data := GetVehicleData(common.EncryptedCfg.Vehicle.M3Vin)
-	mx_data := GetVehicleData(common.EncryptedCfg.Vehicle.MxVin)
+	vins := []string{
+		common.EncryptedCfg.Vehicle.M3Vin,
+		common.EncryptedCfg.Vehicle.MxVin,
+	}
+	vehicleData := make(map[string]map[string]any, len(vins))
+
+	for _, vin := range vins {
+		for {
+			data := GetVehicleData(vin)
+
+			if slices.Contains(getCheckListForCharge(data), nil) {
+				slog.Warn(
+					"Retry NotifyIsTeslaPluggedIn(), GetVehicleData() returned nil for one or more elements",
+					"vin", vin,
+					"data", data,
+				)
+				time.Sleep(WAIT_TIME * time.Second)
+				continue
+			}
+
+			vehicleData[vin] = data
+			break
+		}
+	}
+
+	m3Data := vehicleData[common.EncryptedCfg.Vehicle.M3Vin]
+	mXData := vehicleData[common.EncryptedCfg.Vehicle.MxVin]
 
 	// send email notification if the car is not plugged in
-	sendPluggedInMessage(m3_data,
+	sendPluggedInMessage(m3Data,
 		charge_config.Values[8][1].(string),
 		common.EncryptedCfg.Notification.Email1,
 		"")
-	sendPluggedInMessage(mx_data,
+	sendPluggedInMessage(mXData,
 		charge_config.Values[8][2].(string),
 		common.EncryptedCfg.Notification.Email2,
 		common.EncryptedCfg.Notification.Email1)
@@ -84,8 +111,8 @@ func NotifyIsTeslaPluggedIn() {
 	dow_index := FindStringIn2DArray(charge_config.Values, day_of_week)
 	m3_target_finish_time := GetTomorrowTime(charge_config.Values[dow_index[0]][1].(string))
 	mx_target_finish_time := GetTomorrowTime(charge_config.Values[dow_index[0]][2].(string))
-	m3_charge_start_time := scheduleM3Charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
-	mx_charge_start_time := scheduleMXCharging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
+	m3_charge_start_time := scheduleM3Charging(m3Data, mXData, m3_target_finish_time, mx_target_finish_time)
+	mx_charge_start_time := scheduleMXCharging(m3Data, mXData, m3_target_finish_time, mx_target_finish_time)
 
 	// set cabin preconditioning the next morning and check that it's not "skip"
 	m3_climate_start_time := time.Time{}
@@ -93,21 +120,21 @@ func NotifyIsTeslaPluggedIn() {
 	dow_index = FindStringIn2DArray(climate_config.Values, day_of_week)
 	if climate_config.Values[dow_index[0]][9].(string) != "skip" {
 		m3_climate_start_time = GetTomorrowTime(climate_config.Values[dow_index[0]][9].(string))
-		m3_climate_start_time = SetPrecondition(m3_data, climate_config.Values[19][1].(string), m3_climate_start_time)
+		m3_climate_start_time = SetPrecondition(m3Data, climate_config.Values[19][1].(string), m3_climate_start_time)
 	}
 	if climate_config.Values[dow_index[0]][19].(string) != "skip" {
 		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][19].(string))
-		mx_climate_start_time = SetPrecondition(mx_data, climate_config.Values[19][11].(string), mx_climate_start_time)
+		mx_climate_start_time = SetPrecondition(mXData, climate_config.Values[19][11].(string), mx_climate_start_time)
 	}
 
 	// send email notification if either charging or preconditioning is scheduled
-	sendScheduledChargeMessage(m3_data,
+	sendScheduledChargeMessage(m3Data,
 		m3_charge_start_time,
 		m3_target_finish_time,
 		m3_climate_start_time,
 		common.EncryptedCfg.Notification.Email1,
 		"")
-	sendScheduledChargeMessage(mx_data,
+	sendScheduledChargeMessage(mXData,
 		mx_charge_start_time,
 		mx_target_finish_time,
 		mx_climate_start_time,
@@ -115,10 +142,36 @@ func NotifyIsTeslaPluggedIn() {
 		"")
 
 	// check tire pressure and send webhook notification if low
-	checkTirePressure(m3_data)
-	checkTirePressure(mx_data)
+	checkTirePressure(m3Data)
+	checkTirePressure(mXData)
 }
 
+// List of data points to check for missing data in the vehicle response.
+func getCheckListForCharge(data map[string]any) []any {
+	response := GetSubMap(data, "response")
+	chargeState := GetSubMap(response, "charge_state")
+	driveState := GetSubMap(response, "drive_state")
+	vehicleState := GetSubMap(response, "vehicle_state")
+	vehicleConfig := GetSubMap(response, "vehicle_config")
+
+	return []any{
+		response["vin"],
+		chargeState["battery_level"],
+		chargeState["battery_range"],
+		chargeState["charging_state"],
+		chargeState["charge_limit_soc"],
+		driveState["latitude"],
+		driveState["longitude"],
+		vehicleState["tpms_pressure_fl"],
+		vehicleState["tpms_pressure_fr"],
+		vehicleState["tpms_pressure_rl"],
+		vehicleState["tpms_pressure_rr"],
+		vehicleState["vehicle_name"],
+		vehicleConfig["car_type"],
+	}
+}
+
+// Modify car_type attribute to a string that is used in email messages.
 func getCarType(data map[string]any) string {
 	car := "model"
 	carType := data["response"].(map[string]any)["vehicle_config"].(map[string]any)["car_type"].(string)
@@ -183,103 +236,68 @@ func ChargeEarliest() {
 	}
 }
 
+func scheduleM3Charging(m3_data, mx_data map[string]any, m3_target_finish_time, mx_target_finish_time time.Time) time.Time {
+	return scheduleCharging(m3_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
+}
+
+func scheduleMXCharging(m3_data, mx_data map[string]any, m3_target_finish_time, mx_target_finish_time time.Time) time.Time {
+	return scheduleCharging(mx_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
+}
+
 // Called by a crontab to read vehicle range and expected charge
 // finish time from a Google Sheet, then call the API to set a time
 // for scheduled charging in the vehicle.
-func scheduleM3Charging(m3_data map[string]any, mx_data map[string]any, m3_target_finish_time time.Time, mx_target_finish_time time.Time) time.Time {
+func scheduleCharging(data, m3_data, mx_data map[string]any, m3_target_finish_time, mx_target_finish_time time.Time) time.Time {
 	var start_time time.Time
 
-	if m3_data["response"].(map[string]any)["charge_state"].(map[string]any)["charging_state"].(string) != CHARGING_STATE_COMPLETE {
+	if data["response"].(map[string]any)["charge_state"].(map[string]any)["charging_state"].(string) != CHARGING_STATE_COMPLETE {
+		vin := data["response"].(map[string]any)["vin"].(string)
+		isM3AtPrimary := IsVehicleAtPrimary(m3_data)
+		isMxAtPrimary := IsVehicleAtPrimary(mx_data)
+		scenario := ""
+
 		// get calculated start time depending on location of cars
-		if IsVehicleAtPrimary(m3_data) &&
-			IsVehicleAtPrimary(mx_data) {
-			start_time = calculateScheduledCharging("m3_primary_shared_charging",
-				m3_data,
-				mx_data,
-				m3_target_finish_time,
-				mx_target_finish_time)
-		} else if IsVehicleAtPrimary(m3_data) &&
-			!IsVehicleAtPrimary(mx_data) {
-			start_time = calculateScheduledCharging("m3_primary_full_rate",
-				m3_data,
-				mx_data,
-				m3_target_finish_time,
-				mx_target_finish_time)
-		} else if IsVehicleAtSecondary(m3_data) {
-			start_time = calculateScheduledCharging("m3_secondary_full_rate",
-				m3_data,
-				mx_data,
-				m3_target_finish_time,
-				mx_target_finish_time)
-		} else {
+		switch vin {
+		case common.EncryptedCfg.Vehicle.M3Vin:
+			if isM3AtPrimary && isMxAtPrimary {
+				scenario = "m3_primary_shared_rate"
+			} else if isM3AtPrimary && !isMxAtPrimary {
+				scenario = "m3_primary_full_rate"
+			} else if IsVehicleAtSecondary(m3_data) {
+				scenario = "m3_secondary_full_rate"
+			}
+		case common.EncryptedCfg.Vehicle.MxVin:
+			if isMxAtPrimary && isM3AtPrimary {
+				scenario = "mx_primary_shared_rate"
+			} else if isMxAtPrimary && !isM3AtPrimary {
+				scenario = "mx_primary_full_rate"
+			} else if IsVehicleAtSecondary(mx_data) {
+				scenario = "mx_secondary_full_rate"
+			}
+		}
+
+		if scenario == "" {
 			return time.Time{}
 		}
 
-		//		fmt.Println(start_time)
+		start_time = calculateScheduledCharging(scenario,
+			m3_data,
+			mx_data,
+			m3_target_finish_time,
+			mx_target_finish_time)
 
 		total_minutes := (start_time.Hour() * 60) + start_time.Minute()
 
-		// Remove any previous scheduled charging by this program, temporarily set to
-		// id=1, until I can figure out how to view the list of charge schedules and
-		// their corresponding ID's.
-		RemoveChargeSchedule(common.EncryptedCfg.Vehicle.M3Vin, 1)
-		AddChargeSchedule(common.EncryptedCfg.Vehicle.M3Vin,
-			m3_data["response"].(map[string]any)["drive_state"].(map[string]any)["latitude"].(float64),
-			m3_data["response"].(map[string]any)["drive_state"].(map[string]any)["longitude"].(float64),
+		// Remove any previous charge schedule by this program, id=1
+		RemoveChargeSchedule(vin, 1)
+		AddChargeSchedule(vin,
+			data["response"].(map[string]any)["drive_state"].(map[string]any)["latitude"].(float64),
+			data["response"].(map[string]any)["drive_state"].(map[string]any)["longitude"].(float64),
 			total_minutes,
 			1)
-		StopCharge(common.EncryptedCfg.Vehicle.M3Vin) // for some reason charging starts sometimes after scheduled charging API is called
+		StopCharge(vin) // for some reason charging starts sometimes after scheduled charging API is called
 
-		scheduleBackupCharging(m3_data, start_time.Add(10*time.Minute))
-
-		return start_time
-	} else {
-		return time.Time{}
-	}
-}
-
-func scheduleMXCharging(m3_data map[string]any, mx_data map[string]any, m3_target_finish_time time.Time, mx_target_finish_time time.Time) time.Time {
-	var start_time time.Time
-
-	if mx_data["response"].(map[string]any)["charge_state"].(map[string]any)["charging_state"].(string) != CHARGING_STATE_COMPLETE {
-		// get calculated start time depending on location of cars
-		if IsVehicleAtPrimary(mx_data) &&
-			IsVehicleAtPrimary(m3_data) {
-			start_time = calculateScheduledCharging("mx_primary_shared_charging",
-				m3_data,
-				mx_data,
-				m3_target_finish_time,
-				mx_target_finish_time)
-		} else if IsVehicleAtPrimary(mx_data) &&
-			!IsVehicleAtPrimary(m3_data) {
-			start_time = calculateScheduledCharging("mx_primary_full_rate",
-				m3_data,
-				mx_data,
-				m3_target_finish_time,
-				mx_target_finish_time)
-		} else if IsVehicleAtSecondary(mx_data) {
-			start_time = calculateScheduledCharging("mx_secondary_full_rate",
-				m3_data,
-				mx_data,
-				m3_target_finish_time,
-				mx_target_finish_time)
-		} else {
-			return time.Time{}
-		}
-
-		//		fmt.Println(start_time)
-
-		total_minutes := (start_time.Hour() * 60) + start_time.Minute()
-
-		RemoveChargeSchedule(common.EncryptedCfg.Vehicle.MxVin, 1)
-		AddChargeSchedule(common.EncryptedCfg.Vehicle.MxVin,
-			mx_data["response"].(map[string]any)["drive_state"].(map[string]any)["latitude"].(float64),
-			mx_data["response"].(map[string]any)["drive_state"].(map[string]any)["longitude"].(float64),
-			total_minutes,
-			1)
-		StopCharge(common.EncryptedCfg.Vehicle.MxVin) // for some reason charging starts sometimes after scheduled charging API is called
-
-		scheduleBackupCharging(mx_data, start_time.Add(10*time.Minute))
+		scheduleBackupCharging(data, start_time.Add(10*time.Minute))
 
 		return start_time
 	} else {
@@ -361,7 +379,7 @@ func calculateScheduledCharging(scenario string, m3_data map[string]any, mx_data
 
 	// Calculate scheduled charging time based on location of cars
 	switch scenario {
-	case "mx_primary_shared_charging", "m3_primary_shared_charging":
+	case "mx_primary_shared_rate", "m3_primary_shared_rate":
 		mx_charging_time_at_full_rate := mx_miles_needed / MX_FULL_CHARGE_RATE_AT_PRIMARY // hours
 		m3_charging_time_at_full_rate := m3_miles_needed / M3_FULL_CHARGE_RATE_AT_PRIMARY // hours
 
@@ -378,11 +396,11 @@ func calculateScheduledCharging(scenario string, m3_data map[string]any, mx_data
 		// Car 2 |======================|
 		//        Charging at full rate | 7:00
 		if overlap <= 0 {
-			if scenario == "m3_primary_shared_charging" {
+			if scenario == "m3_primary_shared_rate" {
 				return m3_start_time_at_full_rate
 			}
 
-			if scenario == "mx_primary_shared_charging" {
+			if scenario == "mx_primary_shared_rate" {
 				return mx_start_time_at_full_rate
 			}
 		} else {
@@ -513,11 +531,11 @@ func calculateScheduledCharging(scenario string, m3_data map[string]any, mx_data
 				}
 			}
 
-			if scenario == "m3_primary_shared_charging" {
+			if scenario == "m3_primary_shared_rate" {
 				return m3_start_time
 			}
 
-			if scenario == "mx_primary_shared_charging" {
+			if scenario == "mx_primary_shared_rate" {
 				return mx_start_time
 			}
 		}

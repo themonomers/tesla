@@ -2,6 +2,7 @@ package vehicle
 
 import (
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,22 @@ func WriteVehicleTelemetry() {
 // efficiency, etc. into a Google Sheet for tracking, analysis, and graphs.
 func writeVehicleTelemetry(vin, startLetter string, startColIdx int64) {
 	// get rollup of vehicle data
-	data := GetVehicleData(vin)
+	var data map[string]any
+	for {
+		data = GetVehicleData(vin)
+
+		if slices.Contains(getCheckListForTelemetry(data), nil) {
+			slog.Warn(
+				"Retry writeVehicleTelemetry(), GetVehicleData() returned nil for one or more elements",
+				"vin", vin,
+				"data", data,
+			)
+			time.Sleep(WAIT_TIME * time.Second)
+			continue
+		}
+
+		break
+	}
 
 	startIndex := alphaToInt(startLetter)
 
@@ -194,6 +210,31 @@ func writeVehicleTelemetry(vin, startLetter string, startColIdx int64) {
 		time.Now().Format("January 2, 2006 15:04:05") +
 		"."
 	SendEmail(common.EncryptedCfg.Notification.Email1, vehicle+" Telemetry Logged", message, "")
+}
+
+// List of data points to check for missing data in the vehicle response.
+func getCheckListForTelemetry(data map[string]any) []any {
+	response := GetSubMap(data, "response")
+	chargeState := GetSubMap(response, "charge_state")
+	climateState := GetSubMap(response, "climate_state")
+	vehicleState := GetSubMap(response, "vehicle_state")
+	vehicleConfig := GetSubMap(response, "vehicle_config")
+
+	return []any{
+		response["vin"],
+		chargeState["charging_state"],
+		chargeState["battery_range"],
+		chargeState["battery_level"],
+		chargeState["charge_limit_soc"],
+		climateState["inside_temp"],
+		climateState["outside_temp"],
+		vehicleState["odometer"],
+		vehicleState["tpms_pressure_fl"],
+		vehicleState["tpms_pressure_fr"],
+		vehicleState["tpms_pressure_rl"],
+		vehicleState["tpms_pressure_rr"],
+		vehicleConfig["car_type"],
+	}
 }
 
 // Convert a letter to its integer based alphabet position,

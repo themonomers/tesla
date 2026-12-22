@@ -2,6 +2,7 @@ package energy
 
 import (
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/influxdata/influxdb/client/v2"
@@ -9,13 +10,28 @@ import (
 )
 
 var SendRequest = common.SendRequest
+var GetSubMap = common.GetSubMap
 
 var WAIT_TIME time.Duration = 30 // seconds
 
 // Writes live energy data to InfluxDB, accessed locally
 // from the Tesla Energy Gateway.
 func WriteLiveSiteTelemetry() {
-	data := getLocalMetersAggregates()
+	var data map[string]any
+	for {
+		data = getLocalMetersAggregates()
+
+		if slices.Contains(getCheckListForLocalTelemetry(data), nil) {
+			slog.Warn(
+				"Retry WriteLiveSiteTelemetry(), getLocalMetersAggregates() returned nil for one or more elements",
+				"data", data,
+			)
+			time.Sleep(WAIT_TIME * time.Second)
+			continue
+		}
+
+		break
+	}
 
 	c := GetDBClient()
 	defer c.Close()
@@ -54,9 +70,23 @@ func WriteLiveSiteTelemetry() {
 	pt, _ = client.NewPoint("energy_live", tags, fields, splitTimestamp(data["load"].(map[string]any)["last_communication_time"].(string)))
 	bp.AddPoint(pt)
 
+	for {
+		data = getLocalSystemStatusSOE()
+
+		if data == nil {
+			slog.Warn(
+				"Retry WriteLiveSiteTelemetry(), getLocalSystemStatusSOE() returned nil for percentage",
+				"data", data,
+			)
+			time.Sleep(WAIT_TIME * time.Second)
+			continue
+		}
+
+		break
+	}
 	tags = map[string]string{"source": "percentage_charged"}
 	fields = map[string]any{
-		"value": getLocalSystemStatusSOE()["percentage"].(float64),
+		"value": data["percentage"].(float64),
 	}
 	pt, _ = client.NewPoint("energy_live", tags, fields, time.Now())
 	bp.AddPoint(pt)
@@ -69,6 +99,26 @@ func WriteLiveSiteTelemetry() {
 
 	// Close client resources
 	c.Close()
+}
+
+// List of data points to check for missing data in the vehicle response.
+func getCheckListForLocalTelemetry(data map[string]any) []any {
+	data = GetSubMap(data, "data")
+	solar := GetSubMap(data, "charge_state")
+	battery := GetSubMap(data, "climate_state")
+	site := GetSubMap(data, "vehicle_state")
+	load := GetSubMap(data, "vehicle_config")
+
+	return []any{
+		solar["last_communication_time"],
+		solar["instant_power"],
+		battery["last_communication_time"],
+		battery["instant_power"],
+		site["last_communication_time"],
+		site["instant_power"],
+		load["last_communication_time"],
+		load["instant_power"],
+	}
 }
 
 // Retrieves site energy data locally from the Tesla

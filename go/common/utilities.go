@@ -295,3 +295,14 @@ func GetInLineSub(prefix, vin, suffix string) string {
 
 	return s
 }
+
+// Safely extracts a nested map[string]any, returning nil if missing or not a map.
+func GetSubMap(m map[string]any, key string) map[string]any {
+	if m == nil {
+		return nil
+	}
+	if sub, ok := m[key].(map[string]any); ok {
+		return sub
+	}
+	return nil
+}

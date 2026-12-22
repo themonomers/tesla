@@ -66,7 +66,7 @@ func StopCharge(vin string) *http.Response {
 // Uses new endpoint to add a schedule for vehicle charging.
 // Scheduled Time is in minutes after midnight, e.g. 7:30 AM
 // = (7 * 60) + 30 = 450
-func AddChargeSchedule(vin string, lat float64, lon float64, sch_time int, id int) *http.Response {
+func AddChargeSchedule(vin string, lat, lon float64, sch_time, id int) *http.Response {
 	payload, _ := json.Marshal(map[string]any{
 		"days_of_week":  "All",
 		"enabled":       true,
@@ -100,7 +100,7 @@ func RemoveChargeSchedule(vin string, id int) *http.Response {
 //
 // d_temp:  driver side temperature in C
 // p_temp:  passenger side temperature in C
-func SetTemp(vin string, d_temp float64, p_temp float64) *http.Response {
+func SetTemp(vin string, d_temp, p_temp float64) *http.Response {
 	payload, _ := json.Marshal(map[string]any{
 		"driver_temp":    d_temp,
 		"passenger_temp": p_temp,
@@ -152,7 +152,7 @@ func SetSeatHeating(vin string, seat, setting int, legacy bool) *http.Response {
 //	1: low
 //	2: medium
 //	3: high
-func SetSeatCooling(vin string, seat int, setting int) *http.Response {
+func SetSeatCooling(vin string, seat, setting int) *http.Response {
 	payload, _ := json.Marshal(map[string]any{
 		"seat_position":     seat,
 		"seat_cooler_level": setting,
