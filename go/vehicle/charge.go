@@ -68,33 +68,9 @@ func NotifyIsTeslaPluggedIn() {
 	}
 
 	// get all vehicle data to avoid repeat API calls
-	vins := []string{
-		common.EncryptedCfg.Vehicle.M3Vin,
-		common.EncryptedCfg.Vehicle.MxVin,
-	}
-	vehicleData := make(map[string]map[string]any, len(vins))
-
-	for _, vin := range vins {
-		for {
-			data := GetVehicleData(vin)
-
-			if slices.Contains(getCheckListForCharge(data), nil) {
-				slog.Warn(
-					"Retry NotifyIsTeslaPluggedIn(), GetVehicleData() returned nil for one or more elements",
-					"vin", vin,
-					"data", data,
-				)
-				time.Sleep(WAIT_TIME * time.Second)
-				continue
-			}
-
-			vehicleData[vin] = data
-			break
-		}
-	}
-
-	m3Data := vehicleData[common.EncryptedCfg.Vehicle.M3Vin]
-	mXData := vehicleData[common.EncryptedCfg.Vehicle.MxVin]
+	allVehicleData := getAllVehicleData([]string{common.EncryptedCfg.Vehicle.M3Vin, common.EncryptedCfg.Vehicle.MxVin})
+	m3Data := allVehicleData[common.EncryptedCfg.Vehicle.M3Vin]
+	mXData := allVehicleData[common.EncryptedCfg.Vehicle.MxVin]
 
 	// send email notification if the car is not plugged in
 	sendPluggedInMessage(m3Data,
@@ -146,6 +122,33 @@ func NotifyIsTeslaPluggedIn() {
 	checkTirePressure(mXData)
 }
 
+// Helper function to get the data for multiple vehicles and check for any
+// missing data with retry.
+func getAllVehicleData(vins []string) map[string]map[string]any {
+	allVehicleData := make(map[string]map[string]any, len(vins))
+
+	for _, vin := range vins {
+		for {
+			data := GetVehicleData(vin)
+
+			if slices.Contains(getCheckListForCharge(data), nil) {
+				slog.Warn(
+					"Retry getAllVehicleData() returned nil for one or more elements",
+					"vin", vin,
+					"data", data,
+				)
+				time.Sleep(WAIT_TIME * time.Second)
+				continue
+			}
+
+			allVehicleData[vin] = data
+			break
+		}
+	}
+
+	return allVehicleData
+}
+
 // List of data points to check for missing data in the vehicle response.
 func getCheckListForCharge(data map[string]any) []any {
 	response := GetSubMap(data, "response")
@@ -190,10 +193,11 @@ func getCarType(data map[string]any) string {
 // again.
 func ChargeEarliest() {
 	// get all vehicle data to avoid repeat API calls
-	m3_data := GetVehicleData(common.EncryptedCfg.Vehicle.M3Vin)
-	mx_data := GetVehicleData(common.EncryptedCfg.Vehicle.MxVin)
+	allVehicleData := getAllVehicleData([]string{common.EncryptedCfg.Vehicle.M3Vin, common.EncryptedCfg.Vehicle.MxVin})
+	m3Data := allVehicleData[common.EncryptedCfg.Vehicle.M3Vin]
+	mXData := allVehicleData[common.EncryptedCfg.Vehicle.MxVin]
 
-	finish_times := calculateFinishTime(m3_data, mx_data)
+	finish_times := calculateFinishTime(m3Data, mXData)
 	m3_finish_time := finish_times["m3_finish_time"]
 	mx_finish_time := finish_times["mx_finish_time"]
 
@@ -209,20 +213,20 @@ func ChargeEarliest() {
 	confirm = strings.TrimSuffix(confirm, "\n")
 	if confirm == "y" {
 		// set cars for scheduled charging at the earliest off-peak time
-		m3_start_time := scheduleEarliestCharging(m3_data)
-		mx_start_time := scheduleEarliestCharging(mx_data)
+		m3_start_time := scheduleEarliestCharging(m3Data)
+		mx_start_time := scheduleEarliestCharging(mXData)
 
 		fmt.Println("\nDo you want email confirmation (y/N])?: ")
 		confirm, _ = reader.ReadString('\n')
 		confirm = strings.TrimSuffix(confirm, "\n")
 		if confirm == "y" {
-			sendScheduledChargeMessage(m3_data,
+			sendScheduledChargeMessage(m3Data,
 				m3_start_time,
 				m3_finish_time,
 				time.Time{},
 				common.EncryptedCfg.Notification.Email1,
 				"")
-			sendScheduledChargeMessage(mx_data,
+			sendScheduledChargeMessage(mXData,
 				mx_start_time,
 				mx_finish_time,
 				time.Time{},

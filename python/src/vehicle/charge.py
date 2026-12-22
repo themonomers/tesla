@@ -83,21 +83,9 @@ def notify_is_tesla_plugged_in():
         time.sleep(WAIT_TIME)
 
     # get all vehicle data to avoid repeat API calls
-    vehicle_data = {}
-    for vin in (M3_VIN, MX_VIN):
-      while True:
-        data = get_vehicle_data(vin)
-        if any(x is None for x in get_check_list(data)):
-          log().warning('Retry notify_is_tesla_plugged_in(), get_vehicle_data(%s) '
-                        'returned None for one or more elements: %s', vin, data)
-          time.sleep(WAIT_TIME)
-          continue
-        
-        vehicle_data[vin] = data
-        break
-
-    m3_data = vehicle_data[M3_VIN]
-    mx_data = vehicle_data[MX_VIN]
+    all_vehicle_data = get_all_vehicle_data([M3_VIN, MX_VIN])
+    m3_data = all_vehicle_data[M3_VIN]
+    mx_data = all_vehicle_data[MX_VIN]
 
     # send email notification if the car is not plugged in
     send_plugged_in_message(
@@ -152,7 +140,31 @@ def notify_is_tesla_plugged_in():
     check_tire_pressure(mx_data)
   except Exception as e:
     log().error('notify_is_tesla_plugged_in(): %s', e, exc_info=True)
-   
+
+
+##
+# Helper function to get the data for multiple vehicles and check for any
+# missing data with retry.
+#
+# author: mjhwa@yahoo.com
+##
+def get_all_vehicle_data(vins):
+  all_vehicle_data = {}
+
+  for vin in vins:
+    while True:
+      data = get_vehicle_data(vin)
+      if any(x is None for x in get_check_list(data)):
+        log().warning('Retry get_all_vehicle_data(%s) '
+                      'returned None for one or more elements: %s', vin, data)
+        time.sleep(WAIT_TIME)
+        continue
+      
+      all_vehicle_data[vin] = data
+      break
+
+  return all_vehicle_data
+
 
 ##
 # List of data points to check for missing data in the vehicle response. 
@@ -275,28 +287,9 @@ def schedule_charging(data, m3_data, mx_data, m3_target_finish_time, mx_target_f
 ##
 def charge_earliest():
   # get all vehicle data to avoid repeat API calls
-  while True:
-    m3_data = get_vehicle_data(M3_VIN)
-
-    # check for missing data and retry
-    if any(x is None for x in get_check_list(m3_data)):
-      log().warning('Retry charge_earliest(), get_vehicle_data(%s) '
-                    'returned None for one or more elements: %s', M3_VIN, m3_data)
-      time.sleep(WAIT_TIME)
-      continue
-
-    break
-
-  while True:
-    mx_data = get_vehicle_data(MX_VIN)
-
-    if any(x is None for x in get_check_list(mx_data)):
-      log().warning('Retry charge_earliest(), get_vehicle_data(%s) '
-                    'returned None for one or more elements: %s', MX_VIN, mx_data)
-      time.sleep(WAIT_TIME)
-      continue
-
-    break
+  all_vehicle_data = get_all_vehicle_data([M3_VIN, MX_VIN])
+  m3_data = all_vehicle_data[M3_VIN]
+  mx_data = all_vehicle_data[MX_VIN]
 
   finish_times = calculate_finish_time(m3_data, mx_data)
   m3_finish_time = finish_times['m3_finish_time']

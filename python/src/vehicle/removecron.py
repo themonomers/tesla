@@ -9,15 +9,13 @@ from common.utilities import delete_cron, config
 # author: mjhwa@yahoo.com
 ##
 def main():
-  values = ['m3', 'mx']
+  for vehicle in ('m3', 'mx'):
+    delete_cron(f'{config["cron"]["climate_start"]}{vehicle} {config["cron"]["redirect"]}')
+    delete_cron(f'{config["cron"]["climate_stop"]}{vehicle} {config["cron"]["redirect"]}')
 
-  for val in values:
-    delete_cron(f'{config["cron"]["climate_start"]}{val} {config["cron"]["redirect"]}')
-    delete_cron(f'{config["cron"]["climate_stop"]}{val} {config["cron"]["redirect"]}')
+    delete_cron(f'{config["cron"]["charge_check"]}{vehicle} {config["cron"]["redirect"]}')
 
-    delete_cron(f'{config["cron"]["charge_check"]}{val} {config["cron"]["redirect"]}')
-
-    delete_cron(f'{config["cron"]["software_update"]}{val} {config["cron"]["redirect"]}')
+    delete_cron(f'{config["cron"]["software_update"]}{vehicle} {config["cron"]["redirect"]}')
 
 
 if __name__ == '__main__':
