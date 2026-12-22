@@ -13,6 +13,10 @@ import (
 
 var GetTodayTime = common.GetTodayTime
 
+var CLIMATE_ECO_MODE_OFF = "off"
+var CLIMATE_MODE_HEAT = "heat"
+var CLIMATE_MODE_COOL = "cool"
+
 // Creates a trigger to precondition the cabin for the following morning,
 // based on if the car is at the primary location and if "Eco Mode" is off
 // similar to how Nest thermostats work for vacation scenarios.  With the
@@ -26,7 +30,7 @@ func SetPrecondition(data map[string]any, eco_mode string, start_time time.Time)
 
 	// check if eco mode is off first so we don't have to even call the
 	// Tesla API if we don't have to
-	if eco_mode == "off" {
+	if eco_mode == CLIMATE_ECO_MODE_OFF {
 		// check if the car is with 0.25 miles of the primary location
 		if IsVehicleAtPrimary(data) {
 			// create precondition start crontab at preferred time tomorrow
@@ -72,7 +76,7 @@ func startPrecondition(vin string, startColIdx int64) {
 	}
 
 	// check if eco mode is on first so we don't have to even call the Tesla API if we don't have to
-	if climateConfig.Values[19][startColIdx] == "on" {
+	if climateConfig.Values[19][startColIdx] != CLIMATE_ECO_MODE_OFF {
 		return
 	}
 
@@ -91,23 +95,23 @@ func startPrecondition(vin string, startColIdx int64) {
 
 	if wdata["current"].(map[string]any)["temp"].(float64) < configTempCold {
 		// check if the specific day is marked as "skip"
-		if climateConfig.Values[dowIndex[0]][startColIdx+8] == "skip" {
+		if climateConfig.Values[dowIndex[0]][startColIdx+8] == CLIMATE_PRECONDITION_DAY_SKIP {
 			return
 		}
 
 		// get pre-heat preferences
 		climatePreferences = getClimatePreferences(climateConfig, dowIndex[0], startColIdx)
 
-		mode = "heat"
+		mode = CLIMATE_MODE_HEAT
 	} else if wdata["current"].(map[string]any)["temp"].(float64) > configTempHot {
-		if climateConfig.Values[dowIndex[1]][startColIdx+8] == "skip" {
+		if climateConfig.Values[dowIndex[1]][startColIdx+8] == CLIMATE_PRECONDITION_DAY_SKIP {
 			return
 		}
 
 		// get pre-cool preferences
 		climatePreferences = getClimatePreferences(climateConfig, dowIndex[1], startColIdx)
 
-		mode = "cool"
+		mode = CLIMATE_MODE_COOL
 	} else {
 		return // outside temp is within cold and hot thresholds so no preconditioning required; inside and outside car temp readings seem to be inaccurate until the HVAC runs
 	}
@@ -144,23 +148,23 @@ func startPrecondition(vin string, startColIdx int64) {
 		SetTemp(vin, dTemp, pTemp)
 
 		// set seat heating or cooling
-		for i := 0; i < len(seatsClimateLevel); i++ {
-			if i == 3 || seatsClimateLevel[i] == nil || seatsClimateLevel[i] == "" {
+		for seat, level := range []any(seatsClimateLevel) {
+			if seat == 3 || level == nil || level == "" {
 				continue // skip seat 3 as it's not used in the Google Sheet and skip any blank cells
 			}
 
-			if seatsClimateLevel[i].(string) == "auto" {
-				SetSeatClimateAuto(vin, true, i+1)
+			if level.(string) == "auto" {
+				SetSeatClimateAuto(vin, true, seat+1)
 			} else {
 				switch mode {
-				case "heat":
+				case CLIMATE_MODE_HEAT:
 					if vin == common.EncryptedCfg.Vehicle.MxVin {
-						SetSeatHeating(vin, i, seatsClimateLevel[i].(int), true)
+						SetSeatHeating(vin, seat, level.(int), true)
 					} else {
-						SetSeatHeating(vin, i, seatsClimateLevel[i].(int), false)
+						SetSeatHeating(vin, seat, level.(int), false)
 					}
-				case "cool":
-					SetSeatCooling(vin, i+1, seatsClimateLevel[i].(int))
+				case CLIMATE_MODE_COOL:
+					SetSeatCooling(vin, seat+1, level.(int))
 				}
 			}
 		}

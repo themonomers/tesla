@@ -40,6 +40,7 @@ var CHARGING_STATE_COMPLETE = "Complete"
 var CHARGING_STATE_CHARGING = "Charging"
 var RECOMMENDED_TIRE_PRESSURE_M3 float64 = 42 // (psi)
 var RECOMMENDED_TIRE_PRESSURE_MX float64 = 42 // (psi)
+var CLIMATE_PRECONDITION_DAY_SKIP = "skip"
 
 // Checks to see if the vehicles are plugged in, inferred from the charge
 // port door status, and sends an email to notify if it's not.  Also sets
@@ -82,44 +83,34 @@ func NotifyIsTeslaPluggedIn() {
 		common.EncryptedCfg.Notification.Email2,
 		common.EncryptedCfg.Notification.Email1)
 
-	// set cars for scheduled charging by daily charge time preference
 	day_of_week := time.Now().AddDate(0, 0, 1).Format("Monday")
-	dow_index := FindStringIn2DArray(charge_config.Values, day_of_week)
-	m3_target_finish_time := GetTomorrowTime(charge_config.Values[dow_index[0]][1].(string))
-	mx_target_finish_time := GetTomorrowTime(charge_config.Values[dow_index[0]][2].(string))
-	m3_charge_start_time := scheduleM3Charging(m3Data, mXData, m3_target_finish_time, mx_target_finish_time)
-	mx_charge_start_time := scheduleMXCharging(m3Data, mXData, m3_target_finish_time, mx_target_finish_time)
+	charging_dow_index := FindStringIn2DArray(charge_config.Values, day_of_week)
+	climate_dow_index := FindStringIn2DArray(climate_config.Values, day_of_week)
+	m3_target_finish_time := GetTomorrowTime(charge_config.Values[charging_dow_index[0]][1].(string))
+	mx_target_finish_time := GetTomorrowTime(charge_config.Values[charging_dow_index[0]][2].(string))
 
-	// set cabin preconditioning the next morning and check that it's not "skip"
-	m3_climate_start_time := time.Time{}
-	mx_climate_start_time := time.Time{}
-	dow_index = FindStringIn2DArray(climate_config.Values, day_of_week)
-	if climate_config.Values[dow_index[0]][9].(string) != "skip" {
-		m3_climate_start_time = GetTomorrowTime(climate_config.Values[dow_index[0]][9].(string))
-		m3_climate_start_time = SetPrecondition(m3Data, climate_config.Values[19][1].(string), m3_climate_start_time)
+	for i, data := range []map[string]any{m3Data, mXData} {
+		// set cars for scheduled charging by daily charge time preference
+		charge_start_time := scheduleCharging(data, m3Data, mXData, m3_target_finish_time, mx_target_finish_time)
+
+		// set cabin preconditioning the next morning and check that it's not "skip"
+		climate_start_time := time.Time{}
+		if climate_config.Values[climate_dow_index[0]][(i*10)+9].(string) != CLIMATE_PRECONDITION_DAY_SKIP {
+			climate_start_time = GetTomorrowTime(climate_config.Values[climate_dow_index[0]][(i*10)+9].(string))
+			climate_start_time = SetPrecondition(m3Data, climate_config.Values[19][(i*10)+1].(string), climate_start_time)
+		}
+
+		// send email notification if either charging or preconditioning is scheduled
+		sendScheduledChargeMessage(data,
+			charge_start_time,
+			GetTomorrowTime(charge_config.Values[charging_dow_index[0]][i+1].(string)),
+			climate_start_time,
+			common.EncryptedCfg.Notification.Email1,
+			"")
+
+		// check tire pressure and send webhook notification if low
+		checkTirePressure(data)
 	}
-	if climate_config.Values[dow_index[0]][19].(string) != "skip" {
-		mx_climate_start_time := GetTomorrowTime(climate_config.Values[dow_index[0]][19].(string))
-		mx_climate_start_time = SetPrecondition(mXData, climate_config.Values[19][11].(string), mx_climate_start_time)
-	}
-
-	// send email notification if either charging or preconditioning is scheduled
-	sendScheduledChargeMessage(m3Data,
-		m3_charge_start_time,
-		m3_target_finish_time,
-		m3_climate_start_time,
-		common.EncryptedCfg.Notification.Email1,
-		"")
-	sendScheduledChargeMessage(mXData,
-		mx_charge_start_time,
-		mx_target_finish_time,
-		mx_climate_start_time,
-		common.EncryptedCfg.Notification.Email1,
-		"")
-
-	// check tire pressure and send webhook notification if low
-	checkTirePressure(m3Data)
-	checkTirePressure(mXData)
 }
 
 // Helper function to get the data for multiple vehicles and check for any
@@ -238,14 +229,6 @@ func ChargeEarliest() {
 	} else {
 		fmt.Println("Scheduled start canceled")
 	}
-}
-
-func scheduleM3Charging(m3_data, mx_data map[string]any, m3_target_finish_time, mx_target_finish_time time.Time) time.Time {
-	return scheduleCharging(m3_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
-}
-
-func scheduleMXCharging(m3_data, mx_data map[string]any, m3_target_finish_time, mx_target_finish_time time.Time) time.Time {
-	return scheduleCharging(mx_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
 }
 
 // Called by a crontab to read vehicle range and expected charge

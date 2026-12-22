@@ -100,44 +100,33 @@ def notify_is_tesla_plugged_in():
       bcc=EMAIL_1
     ) 
 
-    # set cars for scheduled charging by daily charge time preference
     day_of_week = (datetime.today() + timedelta(1)).strftime('%A')
-    dow_index = [index for index, element in enumerate(charge_config) if day_of_week in element]
-    m3_target_finish_time = get_tomorrow_time(charge_config[dow_index[0]][1])
-    mx_target_finish_time = get_tomorrow_time(charge_config[dow_index[0]][2])
-    m3_charge_start_time = schedule_m3_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
-    mx_charge_start_time = schedule_mx_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
+    charging_dow_index = [index for index, element in enumerate(charge_config) if day_of_week in element]
+    climate_dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
+    m3_target_finish_time = get_tomorrow_time(charge_config[charging_dow_index[0]][1])
+    mx_target_finish_time = get_tomorrow_time(charge_config[charging_dow_index[0]][2])
 
-    # set cabin preconditioning the next morning and check that it's not "skip"
-    m3_climate_start_time = None
-    mx_climate_start_time = None
-    dow_index = [index for index, element in enumerate(climate_config) if day_of_week in element]
-    if climate_config[dow_index[0]][9] != CLIMATE_PRECONDITION_DAY_SKIP:
-      m3_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][9])
-      m3_climate_start_time = set_precondition(m3_data, climate_config[19][1], m3_climate_start_time)
-    if climate_config[dow_index[0]][19] != CLIMATE_PRECONDITION_DAY_SKIP:
-      mx_climate_start_time = get_tomorrow_time(climate_config[dow_index[0]][19])
-      mx_climate_start_time = set_precondition(mx_data, climate_config[19][11], mx_climate_start_time)
+    for i, data in enumerate((m3_data, mx_data)):
+      # set cars for scheduled charging by daily charge time preference
+      charge_start_time = schedule_charging(data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
 
-    # send email notification if either charging or preconditioning is scheduled
-    send_scheduled_charge_message(
-      m3_data,
-      m3_charge_start_time,
-      m3_target_finish_time,
-      m3_climate_start_time,
-      EMAIL_1
-    )
-    send_scheduled_charge_message(
-      mx_data,
-      mx_charge_start_time,
-      mx_target_finish_time,
-      mx_climate_start_time,
-      EMAIL_1
-    )
+      # set cabin preconditioning the next morning and check that it's not "skip"
+      climate_start_time = None
+      if climate_config[climate_dow_index[0]][(i * 10) + 9] != CLIMATE_PRECONDITION_DAY_SKIP:
+        climate_start_time = get_tomorrow_time(climate_config[climate_dow_index[0]][(i * 10) + 9])
+        climate_start_time = set_precondition(data, climate_config[19][(i * 10) + 1], climate_start_time)
 
-    # check tire pressure and send webhook notification if low
-    check_tire_pressure(m3_data)
-    check_tire_pressure(mx_data)
+      # send email notification if either charging or preconditioning is scheduled
+      send_scheduled_charge_message(
+        data,
+        charge_start_time,
+        get_tomorrow_time(charge_config[charging_dow_index[0]][i + 1]),
+        climate_start_time,
+        EMAIL_1
+      )
+
+      # check tire pressure and send webhook notification if low
+      check_tire_pressure(data)
   except Exception as e:
     log().error('notify_is_tesla_plugged_in(): %s', e, exc_info=True)
 
@@ -206,14 +195,6 @@ def get_car_type(data):
   _, suffix = car_type.split(car, 1)
 
   return f'{car.capitalize()} {suffix.strip().upper()}'
-
-
-def schedule_m3_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
-  return schedule_charging(m3_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
-
-
-def schedule_mx_charging(m3_data, mx_data, m3_target_finish_time, mx_target_finish_time): 
-  return schedule_charging(mx_data, m3_data, mx_data, m3_target_finish_time, mx_target_finish_time)
 
 
 ##
